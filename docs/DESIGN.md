@@ -21,6 +21,7 @@ design 2  [ cell 2,1 ]  [ cell 2,2 ]                   256-tile spacing, marker 
 * Shortcut / `Ctrl+Alt+B`:
   * holding a blueprint (inventory item or library record): open it on the designer. If it already has our
     marker, go to that design's cell; otherwise import it into a new design.
+  * holding a blueprint book: import it (see "Blueprint books" below) and open the Designs window.
   * on the designer: save and return. The fresh blueprint lands in your cursor.
   * otherwise: open the Designs window (rename, Edit, Get blueprint, New design).
 * You view the designer through **remote view**, so your character stays put and safe. An invisible void-powered
@@ -33,7 +34,7 @@ design 2  [ cell 2,1 ]  [ cell 2,2 ]                   256-tile spacing, marker 
   something actually changed. That snapshot is the input for parts 2 and 3.
 
 Known gaps in 0.1: editing a library blueprint gives you an updated *copy* in the cursor rather than overwriting
-the library entry; no blueprint book support; blueprints bigger than 224x224 get clipped.
+the library entry; blueprints bigger than 224x224 get clipped.
 
 ## Part 2: tiers / upgrades (built, v0.2.0)
 
@@ -87,3 +88,14 @@ the library entry; no blueprint book support; blueprints bigger than 224x224 get
   needs an in-game check.
 * Snapshots of old versions are kept forever (no pruning yet).
 * A blueprint you capture by hand on the designer surface gets the tags of the last *saved* version.
+
+## Blueprint books
+
+* Export: a design maps to a book of its saved tiers' blueprints (tier order, label = design name); "export all"
+  is a book of those books. The blueprints are the tiers' stored exports, so they carry markers and placed copies
+  are tracked as usual.
+* Import: every book (top level or nested) that holds blueprints directly becomes one design; its blueprints
+  become tiers in book order (empty slots and other planners are skipped). Name = book label, else the first
+  blueprint's label without a trailing " T<n>". If every blueprint in a book carries a marker of the same
+  existing design, that design is selected instead of importing a duplicate.
+* Code: scripts/books.lua (designs.import_tier builds a blueprint into a new tier cell).

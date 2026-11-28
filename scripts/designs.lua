@@ -273,26 +273,23 @@ function M.instant_revive(ghost)
   return entity
 end
 
--- Build a blueprint from the player's cursor into a fresh design. Returns the design.
-function M.import(player, blueprint)
-  local label = blueprint.label
-  local design = M.create((label and label ~= "") and label or nil, player.force)
-  local cell = design.tiers[1]
+-- Build a blueprint into a design cell that is still empty. Prints a warning if nothing could be built.
+local function build_into(player, design, tier, blueprint)
+  local cell = design.tiers[tier]
   local surface = surf.get()
-  local center = surf.center(design.id, 1)
 
   local ghosts = blueprint.build_blueprint({
     surface = surface,
     force = player.force,
-    position = center,
+    position = surf.center(design.id, tier),
     build_mode = defines.build_mode.forced,
     raise_built = false,
   })
   revive_all(ghosts)
-  M.settle(design, 1)   -- tile ghosts are not always among the returned ghosts
+  M.settle(design, tier)   -- tile ghosts are not always among the returned ghosts
 
   -- An imported blueprint may carry a marker from another save/design; keep only ours.
-  for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER, area = surf.area(design.id, 1) })) do
+  for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER, area = surf.area(design.id, tier) })) do
     if m ~= cell.marker then m.destroy() end
   end
 
@@ -300,7 +297,23 @@ function M.import(player, blueprint)
   if #bp_entities > 0 and #ghosts == 0 then
     player.print({ "bpd.import-nothing-built" })
   end
+end
+
+-- Build a blueprint (item stack or library record) into a fresh design. Returns the design.
+-- `name` defaults to the blueprint's label.
+function M.import(player, blueprint, name)
+  if not name or name == "" then name = blueprint.label end
+  local design = M.create((name and name ~= "") and name or nil, player.force)
+  build_into(player, design, 1, blueprint)
   return design
+end
+
+-- Build a blueprint into a new tier after the design's last one. Returns the tier number.
+function M.import_tier(player, design, blueprint)
+  local tier = M.max_tier(design) + 1
+  M.ensure_tier(design, tier, player.force)
+  build_into(player, design, tier, blueprint)
+  return tier
 end
 
 -- Strip volatile fields so two captures of the same layout compare equal.
