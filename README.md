@@ -17,7 +17,17 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
 * With an empty hand, the hotkey opens the **Designs** window: a searchable list of designs on the left and,
   for the selected one, a tier picker, a live camera preview of that tier, its stats, and **Edit**,
   **Get blueprint** and **Placed copies**. Rename a design in place, delete it (asks first; its placed copies are
-  unlinked), import the blueprint you are holding with the titlebar button, or start a **New design**.
+  unlinked), import the blueprint or book you are holding with the titlebar button, or start a **New design**.
+
+## Blueprint books
+
+* **Get book** in the Designs window gives you a blueprint book of the selected design: one blueprint per saved
+  tier, in tier order, labelled with the design's name. The export button in the titlebar gives a book holding
+  one such book per design.
+* Hold a blueprint book and press **Ctrl+Alt+B** (or use the import button): every book that holds blueprints
+  becomes one design, with its blueprints as T1, T2, ... in book order. Nested books are searched too, so a book
+  of books imports as several designs. A book exported from this save that matches existing designs selects
+  them instead of importing them again.
 
 ## Tiers and placed copies
 

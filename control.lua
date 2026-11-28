@@ -1,4 +1,5 @@
 local surf = require("scripts.surface")
+local books = require("scripts.books")
 local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
@@ -19,6 +20,7 @@ script.on_configuration_changed(init)
 -- Hotkey / shortcut:
 --   on the designer  -> save & return
 --   holding a blueprint -> edit it on the designer (importing it as a new design if it isn't one yet)
+--   holding a book   -> import it (one design per book of blueprints) and show it in the Designs window
 --   otherwise        -> toggle the Designs window
 local function toggle(player)
   if editor.is_editing(player) then
@@ -37,6 +39,13 @@ local function toggle(player)
       player.print({ "bpd.imported", design.name })
       editor.enter(player, design, 1)
     end
+    return
+  end
+
+  local book = books.readable_book(player)
+  if book then
+    gui.import_book(player, book)
+    gui.open_window(player)
     return
   end
 
