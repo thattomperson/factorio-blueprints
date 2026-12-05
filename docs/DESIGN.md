@@ -7,7 +7,10 @@ Target: Factorio 2.1 (`factorio_version` in `info.json`). No Space Age dependenc
 The **designer surface** is the source of truth. Every design has a cell on it, and a blueprint item is just an
 export of that cell. Every exported blueprint contains one **design marker** entity carrying tags
 `{bpd_design, bpd_tier, bpd_version}`. The marker is what lets the mod recognise its own blueprints, and later
-what identifies each copy placed in the world.
+what identifies each copy placed in the world. The marker has no sprite and no map colour. On the designer it
+sits at the cell centre (the design origin); in an exported blueprint it is moved to the nearest tile inside the
+contents' bounding box, so it never adds empty space, and its tags carry `bpd_ox, bpd_oy`: the design origin's
+offset from the moved marker. Placed copies keep that offset to find their origin.
 
 ```
 designer surface (lab tiles, always day, no enemies)
