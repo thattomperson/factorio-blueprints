@@ -414,4 +414,44 @@ check(player.printed[#player.printed][1]=="bpd.import-book-known", "and says it 
 hold_book("Empty", {})
 handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-book-empty", "empty book is reported")
+
+-- ===== marker kept inside the blueprint =====
+local IN = require("scripts.instances")
+player.gui.screen.bpd_window.destroy()
+local c2=player.cursor_stack; c2.set_stack("blueprint"); c2.label="Offset"
+c2.ents={{entity_number=1,name="stone-furnace",position={x=20,y=30}},{entity_number=2,name="inserter",position={x=24.5,y=31.5}}}
+before = storage.next_design_id
+handlers["bpd-toggle"]({player_index=1})
+local od = DS.get(before)
+check(od and storage.editing[1].design_id==od.id, "offset design imported and being edited")
+player.exit_remote_view()
+local oents = storage.scratch[1].ents
+local om; for _,e in ipairs(oents) do if e.name=="bpd-marker" then om=e end end
+local oc = require("scripts.surface").center(od.id, 1)
+check(om.position.x==oc.x+20.5 and om.position.y==oc.y+30.5, "marker moved inside the contents")
+check(om.tags.bpd_ox==-20 and om.tags.bpd_oy==-30, "marker tags record the design origin's offset")
+local fpos; for _,e in ipairs(oents) do if e.name=="stone-furnace" then fpos=e.position end end
+check(fpos.x==oc.x+20 and fpos.y==oc.y+30, "other entities keep their positions")
+local ofs; for _,e in ipairs(od.tiers[1].snapshot) do if e.name=="stone-furnace" then ofs=e.position end end
+check(ofs.x==19.5 and ofs.y==29.5, "snapshot stays relative to the cell centre")
+-- place it rotated east: the copy's origin is the marker plus the rotated offset
+game.tick = 900
+handlers.on_pre_build({player_index=1, tick=900, direction=4, position={x=500,y=500}})
+local omg = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-marker", position={x=500.5,y=500.5}}
+handlers.on_built_entity({entity=omg, player_index=1, tags=om.tags})
+local oinst; for _,i in pairs(storage.instances) do if i.design==od.id then oinst=i end end
+local o = IN.origin(oinst)
+check(o.x==500.5+30 and o.y==500.5-20, "copy origin is marker + rotated offset ("..o.x..","..o.y..")")
+local owf = T.world(oinst.t, o, ofs)
+check(owf.x==o.x-29.5 and owf.y==o.y+19.5, "furnace maps back next to the marker")
+-- blueprinting the placed copy carries the offset along
+local cbp = blueprint_stack() cbp.set_stack("blueprint") cbp.ents={{entity_number=1,name="bpd-marker",position={x=0.5,y=0.5}}}
+handlers.on_player_setup_blueprint({player_index=1, stack=cbp, mapping={get=function() return {[1]=oinst.marker} end}})
+check(cbp.ents[1].tags.bpd_ox==-20 and cbp.ents[1].tags.bpd_oy==-30 and cbp.ents[1].tags.bpd_k==1, "copied blueprint keeps the offset and rotation")
+-- a marker already inside the contents is left alone
+local st = blueprint_stack() st.set_stack("blueprint")
+local se = {{entity_number=1,name="lamp",position={x=0.5,y=0.5}},{entity_number=2,name="bpd-marker",position={x=1.5,y=1.5}},{entity_number=3,name="lamp",position={x=3.5,y=3.5}}}
+st.ents = se
+local r = DS.contain_marker(st, se, 2)
+check(r.x==0 and r.y==0 and se[2].position.x==1.5, "marker already inside stays put")
 print("all passed")

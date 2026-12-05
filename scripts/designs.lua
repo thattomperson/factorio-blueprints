@@ -104,8 +104,19 @@ function M.rev(design)
   return design.deleted_tiers and #design.deleted_tiers or 0
 end
 
-function M.marker_tags(design, tier, version)
-  return { bpd_design = design.id, bpd_tier = tier, bpd_version = version, bpd_rev = M.rev(design) }
+-- `origin` (optional) is the design origin's offset from the marker in the blueprint, set when the marker
+-- was moved inside the blueprint's contents (see contain_marker). Absent means the marker is the origin.
+function M.marker_tags(design, tier, version, origin)
+  local tags = { bpd_design = design.id, bpd_tier = tier, bpd_version = version, bpd_rev = M.rev(design) }
+  if origin and (origin.x ~= 0 or origin.y ~= 0) then
+    tags.bpd_ox, tags.bpd_oy = origin.x, origin.y
+  end
+  return tags
+end
+
+-- The design origin's offset from a marker, read from its tags.
+function M.tag_origin(tags)
+  return { x = tags and tags.bpd_ox or 0, y = tags and tags.bpd_oy or 0 }
 end
 
 -- Destroy everything in a cell's area and put the plain lab floor back.
@@ -136,7 +147,7 @@ local function refresh_export(design, cell)
   if stack.import_stack(cell.export) ~= 0 or not stack.is_blueprint_setup() then return end
   for i, e in pairs(stack.get_blueprint_entities() or {}) do
     if e.name == M.MARKER then
-      stack.set_blueprint_entity_tags(i, M.marker_tags(design, cell.tier, cell.version))
+      stack.set_blueprint_entity_tags(i, M.marker_tags(design, cell.tier, cell.version, M.tag_origin(e.tags)))
       break
     end
   end
@@ -354,6 +365,36 @@ local function normalise_tiles(tiles, origin)
 end
 M.normalise_tiles = normalise_tiles
 
+-- The marker lives at the cell centre, which can be far from the design itself; captured as is it would
+-- stretch the blueprint's bounds with apparent empty space. Move it (in the blueprint only) to the tile
+-- inside the contents' bounding box nearest to where it was. It has no collision, so it can share a tile
+-- with a building. Returns the design origin's offset from the moved marker ({0, 0} if it did not move).
+local function contain_marker(stack, entities, marker_index)
+  local marker = entities[marker_index]
+  if not (marker and marker.name == M.MARKER) then return { x = 0, y = 0 } end
+  local x1, y1, x2, y2
+  local function grow(x, y)
+    if not x1 then x1, y1, x2, y2 = x, y, x, y return end
+    if x < x1 then x1 = x elseif x > x2 then x2 = x end
+    if y < y1 then y1 = y elseif y > y2 then y2 = y end
+  end
+  for i, e in pairs(entities) do
+    if i ~= marker_index then grow(e.position.x, e.position.y) end
+  end
+  for _, t in pairs(stack.get_blueprint_tiles() or {}) do grow(t.position.x + 0.5, t.position.y + 0.5) end
+  local p = marker.position
+  if not x1 then return { x = 0, y = 0 } end
+  -- Clamp into the box, then snap to a tile centre: a clamped edge is some entity's centre, and the tile
+  -- holding that centre lies within that entity, so the snapped point is still inside the contents.
+  local x = math.floor(math.min(math.max(p.x, x1), x2)) + 0.5
+  local y = math.floor(math.min(math.max(p.y, y1), y2)) + 0.5
+  if x == p.x and y == p.y then return { x = 0, y = 0 } end
+  marker.position = { x = x, y = y }
+  stack.set_blueprint_entities(entities, false)   -- keep every other position (and the tiles) as they are
+  return { x = p.x - x, y = p.y - y }
+end
+M.contain_marker = contain_marker
+
 -- Capture a design cell into a blueprint. Returns the scratch stack holding it (valid until next call).
 function M.save(design, tier, force)
   local cell = design.tiers[tier]
@@ -397,7 +438,8 @@ function M.save(design, tier, force)
   end
 
   if marker_index then
-    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version))
+    local origin = contain_marker(stack, entities, marker_index)
+    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version, origin))
   end
   stack.label = design.name .. " T" .. tier
   cell.export = stack.export_stack()
