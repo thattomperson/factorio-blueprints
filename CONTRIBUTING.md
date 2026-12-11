@@ -48,8 +48,19 @@ are only `docs`, `chore`, `ci`, `test` and similar don't cut a release.
 Factorio mod portal.
 
 The portal upload needs a repository secret `FACTORIO_API_KEY`: an API key from
-https://factorio.com/create-api-key with the "ModPortal: Upload Mods" and "ModPortal: Publish Mods" usages.
-Without it the workflow still makes the GitHub release and skips the portal with a warning.
+https://factorio.com/create-api-key with the "ModPortal: Upload Mods", "ModPortal: Publish Mods" and
+"ModPortal: Edit Mods" usages. Without it the workflow still makes the GitHub release and skips the portal with
+a warning.
+
+## Mod portal page
+
+The portal page is kept in `portal/`: `details.json` (title, summary, category, tags, source_url, and optionally
+license, homepage, deprecated) and `description.md` (the long description, Markdown; an optional `faq.md` sets
+the FAQ). After every release, `release.yml` pushes them with `tools/portal-details.sh`
+([Mod details API](https://wiki.factorio.com/Mod_details_API)), which needs the "ModPortal: Edit Mods" usage on
+the key. If that step fails the release still stands; the run shows the error. To update the page without a
+release, run the "Update mod portal page" workflow from the Actions tab. Edits made on the portal website are
+overwritten by the next sync, so change `portal/` instead.
 
 The release workflow pushes to `main` with the built-in token. If you add branch protection to `main`, allow
 GitHub Actions to bypass it, or the version commit will be rejected.
