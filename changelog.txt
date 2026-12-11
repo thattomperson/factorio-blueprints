@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.7
+Date: 2026-12-11
+  Features:
+    - Hide the blueprint marker and keep it inside exported blueprints.
+    - Import and export designs as blueprint books.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.6
 Date: 2026-11-14
   Bugfixes:

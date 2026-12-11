@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.7](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.6...v0.2.7) (2026-12-11)
+
+### Features
+
+* hide the blueprint marker and keep it inside exported blueprints ([b8ec0bc](https://github.com/thattomperson/factorio-blueprints/commit/b8ec0bc77bf719dde65a263142ac350c4eb2a076))
+* import and export designs as blueprint books ([c6d0ef2](https://github.com/thattomperson/factorio-blueprints/commit/c6d0ef2e13b5fcd895c363c1db74c87644630e16))
+
 ## [0.2.6](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.5...v0.2.6) (2026-11-14)
 
 ### Bug Fixes
