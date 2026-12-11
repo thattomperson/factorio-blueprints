@@ -26,6 +26,7 @@ data:extend({
   -- The design marker. One lives at the centre of every design cell and is captured into
   -- every blueprint the mod saves, carrying tags {bpd_design, bpd_tier, bpd_version}.
   -- When a blueprint is placed in the world the marker identifies that placed copy (part 3).
+  -- It has no sprite and no map colour, so it never shows up in the world or in blueprint previews.
   {
     type = "item",
     name = "bpd-marker",
@@ -43,16 +44,15 @@ data:extend({
     name = "bpd-marker",
     icon = BLUEPRINT_ICON,
     icon_size = 64,
-    flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-rotatable" },
+    flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-rotatable", "not-on-map" },
     hidden = true,
     minable = { mining_time = 0.1 },
     max_health = 50,
     collision_box = { { -0.2, -0.2 }, { 0.2, 0.2 } },
     collision_mask = { layers = {} },
     selection_box = { { -0.5, -0.5 }, { 0.5, 0.5 } },
-    selection_priority = 60,
-    render_layer = "higher-object-above",
-    picture = { filename = BLUEPRINT_ICON, size = 64, scale = 0.35 },
+    selection_priority = 1,   -- it sits inside the design, so the building it overlaps wins the hover
+    picture = { filename = EMPTY, size = 1 },
     placeable_by = { item = "bpd-marker", count = 1 },
   },
 

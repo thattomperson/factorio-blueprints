@@ -4,7 +4,7 @@ serpent = { line = function(t) local function s(v) if type(v)=="table" then loca
 table.deepcopy = nil -- not available in the real runtime stage
 prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["refined-concrete"]={items_to_place_this={{name="refined-concrete"}}}, ["stone-path"]={items_to_place_this={{name="stone-brick"}}}, ["lab-dark-1"]={}, ["lab-dark-2"]={}, grass={} }, entity = setmetatable({}, {__index=function(_,n) return {tile_width=2,tile_height=2,fast_replaceable_group=(n:find('furnace') and 'furnace' or nil)} end}) }
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
-defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2} }
+defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function() end,
   on_event=function(e,f) handlers[e]=f end }
 storage = {}
@@ -56,10 +56,23 @@ local function new_surface(name) local s = {name=name, valid=true}
   s.find_entities_filtered=function(f) local r={} for _,e in ipairs(entities) do if e.valid and e.surface==s and (not f.name or e.name==f.name) and type_ok(f,e) and in_area(e.position, f.area) then r[#r+1]=e end end return r end
   return s end
 local nauvis = new_surface("nauvis"); nauvis.index=1; surfaces[1]=nauvis
-local function blueprint_stack()
-  local st = { valid_for_read=false, is_blueprint=false, label=nil }
-  st.clear=function() st.valid_for_read=false st.ents=nil st.tiles=nil end
-  st.set_stack=function(x) st.valid_for_read=true st.is_blueprint=true st.ents=nil st.tiles=nil end
+local blueprint_stack
+-- A blueprint book's dynamic inventory: insert() appends a copy of the stack.
+function book_inventory()
+  local inv = {}
+  inv.insert=function(src) if not src.valid_for_read then return 0 end local c=blueprint_stack() c.valid_for_read=true
+    c.is_blueprint, c.is_blueprint_book, c.label, c.imported = src.is_blueprint, src.is_blueprint_book, src.label, src.imported
+    c.ents, c.tiles = src.ents, src.tiles
+    if src.inv then c.inv=book_inventory() for i=1,#src.inv do c.inv.insert(src.inv[i]) end end
+    inv[#inv+1]=c return 1 end
+  return inv
+end
+function blueprint_stack()
+  local st = { valid_for_read=false, is_blueprint=false, is_blueprint_book=false, label=nil, object_name="LuaItemStack" }
+  st.clear=function() st.valid_for_read=false st.is_blueprint=false st.is_blueprint_book=false st.ents=nil st.tiles=nil st.inv=nil st.label=nil st.imported=nil end
+  st.set_stack=function(x) st.clear() st.valid_for_read=true
+    if type(x)=="table" and x.name=="blueprint-book" then st.is_blueprint_book=true st.inv=book_inventory() else st.is_blueprint=true end end
+  st.get_inventory=function() return st.inv end
   st.get_blueprint_tiles=function() return st.tiles end
   st.set_blueprint_tiles=function(t) st.tiles=t end
   st.is_blueprint_setup=function() return st.ents ~= nil end
@@ -76,7 +89,7 @@ local function blueprint_stack()
   return st end
 game = { surfaces = surfaces, tick=0 }
 game.create_surface=function(n) local s=new_surface(n) s.index=2 surfaces[n]=s surfaces[2]=s return s end
-game.create_inventory=function() return { valid=true, [1]=blueprint_stack() } end
+game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, force={chart=function() end}, controller_type=1, surface=nauvis, cursor_stack=blueprint_stack(), printed={},
@@ -353,4 +366,92 @@ local stray=false for i=dec1+1,#orders.tile_decon do if orders.tile_decon[i]=="9
 check(stray, "force match removes a stray tile inside the footprint")
 local wrong=false for i=dec1+1,#orders.tile_decon do if orders.tile_decon[i]==cx..","..cy then wrong=true end end
 check(not wrong, "force match keeps master tiles")
+-- ===== blueprint books =====
+local function bp(label, ents, tiles) local b=blueprint_stack() b.set_stack("blueprint") b.label=label b.ents=ents b.tiles=tiles return b end
+local function hold_book(label, items) player.clear_cursor() local c=player.cursor_stack c.set_stack({name="blueprint-book"}) c.label=label
+  for _,it in ipairs(items) do c.get_inventory(1).insert(it) end return c end
+local function ndesigns() local n=0 for _ in pairs(storage.designs) do n=n+1 end return n end
+-- export one design: a book with one blueprint per saved tier
+handlers.on_gui_click({player_index=1, element={tags={bpd="get_book", design=pd.id}}})
+local cb = player.cursor_stack
+check(cb.is_blueprint_book and cb.label=="Paved" and #cb.get_inventory(1)==1, "design book holds its one saved tier")
+check(cb.get_inventory(1)[1].imported==pd.tiers[1].export, "book blueprint is the tier's saved export")
+check(player.gui.screen.bpd_window==nil, "designs window closes when the book is given")
+-- export all: a book of design books
+handlers.on_gui_click({player_index=1, element={tags={bpd="export_all"}}})
+local top = player.cursor_stack.get_inventory(1)
+check(player.cursor_stack.is_blueprint_book and #top==ndesigns(), "export all gives one book per design ("..#top..")")
+check(top[1].is_blueprint_book and top[1].label==DS.get(2).name and #top[1].get_inventory(1)==1, "nested book is named after its design")
+-- import a foreign book: its blueprints become tiers in book order
+local before = storage.next_design_id
+hold_book("Mine outpost", {
+  bp("Mine outpost T1", {{entity_number=1,name="electric-mining-drill",position={x=0,y=0}}}),
+  blueprint_stack(),   -- an empty slot is skipped
+  bp("Mine outpost T2", {{entity_number=1,name="electric-mining-drill",position={x=0,y=0}},{entity_number=2,name="electric-mining-drill",position={x=3,y=0}}}),
+})
+handlers["bpd-toggle"]({player_index=1})
+local md = DS.get(before)
+check(md and md.name=="Mine outpost" and DS.max_tier(md)==2, "book imported as one design with 2 tiers")
+check(md.tiers[1].version==1 and md.tiers[2].version==1 and #md.tiers[1].snapshot==1 and #md.tiers[2].snapshot==2, "each tier holds its own blueprint and is saved")
+check(storage.editing[1]==nil and player.gui.screen.bpd_window~=nil and U().selected==md.id, "hotkey with a book opens the designs window on the new design")
+-- a book of books: one design per nested book, named from the blueprint when the book has no label
+local inner1 = blueprint_stack() inner1.set_stack({name="blueprint-book"}) inner1.label="Smelting"
+inner1.inv.insert(bp("x", {{entity_number=1,name="stone-furnace",position={x=0,y=0}}}))
+local inner2 = blueprint_stack() inner2.set_stack({name="blueprint-book"})
+inner2.inv.insert(bp("Belts T1", {{entity_number=1,name="transport-belt",position={x=0,y=0}}}))
+before = storage.next_design_id
+hold_book("", {inner1, inner2})
+handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
+check(storage.next_design_id==before+2 and DS.get(before).name=="Smelting" and DS.get(before+1).name=="Belts", "book of books gives one design per nested book")
+-- a book whose blueprints all belong to an existing design is not imported again
+local mk = {{entity_number=1,name="bpd-marker",position={x=0.5,y=0.5},tags=v1_tags},{entity_number=2,name="lamp",position={x=2.5,y=2.5}}}
+before = storage.next_design_id
+hold_book("Paved", {bp("Paved T1", mk)})
+handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
+check(storage.next_design_id==before and U().selected==pd.id, "book of an existing design selects it instead")
+check(player.printed[#player.printed][1]=="bpd.import-book-known", "and says it was already known")
+-- an empty book
+hold_book("Empty", {})
+handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
+check(player.printed[#player.printed][1]=="bpd.import-book-empty", "empty book is reported")
+
+-- ===== marker kept inside the blueprint =====
+local IN = require("scripts.instances")
+player.gui.screen.bpd_window.destroy()
+local c2=player.cursor_stack; c2.set_stack("blueprint"); c2.label="Offset"
+c2.ents={{entity_number=1,name="stone-furnace",position={x=20,y=30}},{entity_number=2,name="inserter",position={x=24.5,y=31.5}}}
+before = storage.next_design_id
+handlers["bpd-toggle"]({player_index=1})
+local od = DS.get(before)
+check(od and storage.editing[1].design_id==od.id, "offset design imported and being edited")
+player.exit_remote_view()
+local oents = storage.scratch[1].ents
+local om; for _,e in ipairs(oents) do if e.name=="bpd-marker" then om=e end end
+local oc = require("scripts.surface").center(od.id, 1)
+check(om.position.x==oc.x+20.5 and om.position.y==oc.y+30.5, "marker moved inside the contents")
+check(om.tags.bpd_ox==-20 and om.tags.bpd_oy==-30, "marker tags record the design origin's offset")
+local fpos; for _,e in ipairs(oents) do if e.name=="stone-furnace" then fpos=e.position end end
+check(fpos.x==oc.x+20 and fpos.y==oc.y+30, "other entities keep their positions")
+local ofs; for _,e in ipairs(od.tiers[1].snapshot) do if e.name=="stone-furnace" then ofs=e.position end end
+check(ofs.x==19.5 and ofs.y==29.5, "snapshot stays relative to the cell centre")
+-- place it rotated east: the copy's origin is the marker plus the rotated offset
+game.tick = 900
+handlers.on_pre_build({player_index=1, tick=900, direction=4, position={x=500,y=500}})
+local omg = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-marker", position={x=500.5,y=500.5}}
+handlers.on_built_entity({entity=omg, player_index=1, tags=om.tags})
+local oinst; for _,i in pairs(storage.instances) do if i.design==od.id then oinst=i end end
+local o = IN.origin(oinst)
+check(o.x==500.5+30 and o.y==500.5-20, "copy origin is marker + rotated offset ("..o.x..","..o.y..")")
+local owf = T.world(oinst.t, o, ofs)
+check(owf.x==o.x-29.5 and owf.y==o.y+19.5, "furnace maps back next to the marker")
+-- blueprinting the placed copy carries the offset along
+local cbp = blueprint_stack() cbp.set_stack("blueprint") cbp.ents={{entity_number=1,name="bpd-marker",position={x=0.5,y=0.5}}}
+handlers.on_player_setup_blueprint({player_index=1, stack=cbp, mapping={get=function() return {[1]=oinst.marker} end}})
+check(cbp.ents[1].tags.bpd_ox==-20 and cbp.ents[1].tags.bpd_oy==-30 and cbp.ents[1].tags.bpd_k==1, "copied blueprint keeps the offset and rotation")
+-- a marker already inside the contents is left alone
+local st = blueprint_stack() st.set_stack("blueprint")
+local se = {{entity_number=1,name="lamp",position={x=0.5,y=0.5}},{entity_number=2,name="bpd-marker",position={x=1.5,y=1.5}},{entity_number=3,name="lamp",position={x=3.5,y=3.5}}}
+st.ents = se
+local r = DS.contain_marker(st, se, 2)
+check(r.x==0 and r.y==0 and se[2].position.x==1.5, "marker already inside stays put")
 print("all passed")

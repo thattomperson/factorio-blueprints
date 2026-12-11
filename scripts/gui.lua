@@ -8,6 +8,7 @@
 --   { search, selected (design id), tier, list_ids, refs = { list },
 --     copies = { design, tab, status, surface, selected = { [inst id] = true }, visible, surfaces, moves, refs } }
 
+local books = require("scripts.books")
 local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
@@ -251,6 +252,14 @@ local function design_details(parent, player, design, u)
     get.enabled = false
     get.tooltip = { "bpd.err-tier-unsaved" }
   end
+  local any_saved = false
+  for _, c in pairs(design.tiers) do if saved(c) then any_saved = true break end end
+  local book = actions.add({ type = "button", caption = { "", "[img=item/blueprint-book] ", { "bpd.get-book" } },
+    tooltip = { "bpd.get-book-tooltip" }, tags = { bpd = "get_book", design = design.id } })
+  if not any_saved then
+    book.enabled = false
+    book.tooltip = { "bpd.err-nothing-saved" }
+  end
   filler(actions)
   actions.add({ type = "button", caption = { "bpd.copies-count", total }, tags = { bpd = "copies", design = design.id } })
 end
@@ -264,7 +273,10 @@ function M.open_window(player)
 
   local frame = screen_frame(player, WINDOW)
   titlebar(frame, { "bpd.window-title" }, {
-    buttons = { { sprite = "utility/import", tooltip = { "bpd.import-tooltip" }, tags = { bpd = "import" } } },
+    buttons = {
+      { sprite = "utility/export", tooltip = { "bpd.export-all-tooltip" }, tags = { bpd = "export_all" } },
+      { sprite = "utility/import", tooltip = { "bpd.import-tooltip" }, tags = { bpd = "import" } },
+    },
     close = WINDOW,
   })
 
@@ -673,8 +685,36 @@ local function delete_design(player, design)
   player.print({ "bpd.design-deleted", name, #copies })
 end
 
+-- Import the held book; select the first design it made (or matched) and report what happened.
+function M.import_book(player, book)
+  local u = ui(player)
+  local created, known = books.import(player, book)
+  local first = created[1] or known[1]
+  if not first then
+    player.print({ "bpd.import-book-empty" })
+    return
+  end
+  u.selected, u.tier = first.id, 1
+  if #created == 1 then
+    player.print({ "bpd.imported-book", created[1].name, designs.max_tier(created[1]) })
+  elseif #created > 1 then
+    player.print({ "bpd.imported-books", #created })
+  end
+  if #known > 0 then
+    local names = {}
+    for _, d in ipairs(known) do names[#names + 1] = d.name end
+    player.print({ "bpd.import-book-known", #known, table.concat(names, ", ") })
+  end
+end
+
 local function import_held(player)
   local u = ui(player)
+  local book = books.readable_book(player)
+  if book then
+    M.import_book(player, book)
+    M.open_window(player)
+    return
+  end
   local blueprint = designs.readable_blueprint(player)
   if not blueprint then
     player.print({ "bpd.import-hold" })
@@ -722,6 +762,13 @@ function M.on_click(event)
   elseif action == "get" then
     local design = designs.get(tags.design)
     if design then M.close_window(player) designs.give(player, design, tags.tier or 1) end
+  elseif action == "get_book" then
+    local design = designs.get(tags.design)
+    if design then M.close_window(player) books.give_design(player, design) end
+  elseif action == "export_all" then
+    local list = sorted_designs(nil)
+    M.close_window(player)
+    books.give_all(player, list)
   elseif action == "copies" then
     M.open_copies(player, tags.design)
   elseif action == "delete_design" then

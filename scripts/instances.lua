@@ -3,6 +3,7 @@
 -- storage.instances[unit_number] = {
 --   id, marker (LuaEntity), design, tier, version,
 --   surface_index, position, force, t = { k, f },  -- transform from design space to world
+--   origin = { x, y },  -- design origin's offset from the marker, in design space (absent = zero)
 --   label (LuaRenderObject, alt-mode only)
 -- }
 
@@ -97,6 +98,8 @@ function M.on_marker_ghost(ghost, tags, player_index)
     force = marker.force.name,
     t = t,
   }
+  local origin = designs.tag_origin(tags)
+  if origin.x ~= 0 or origin.y ~= 0 then inst.origin = origin end
   storage.instances[inst.id] = inst
   script.register_on_object_destroyed(marker)
   refresh_label(inst)
@@ -125,13 +128,14 @@ function M.on_player_setup_blueprint(event)
         local design = id and designs.get(id)
         local cell = design and design.tiers[tier]
         if cell then
-          bp.set_blueprint_entity_tags(index, designs.marker_tags(design, tier, cell.version))
+          local origin = designs.contain_marker(bp, bp.get_blueprint_entities() or {}, index)
+          bp.set_blueprint_entity_tags(index, designs.marker_tags(design, tier, cell.version, origin))
         end
       else
         local inst = storage.instances[entity.unit_number]
         local design = inst and designs.get(inst.design)
         if design then
-          local tags = designs.marker_tags(design, inst.tier, inst.version)
+          local tags = designs.marker_tags(design, inst.tier, inst.version, inst.origin)
           tags.bpd_k, tags.bpd_f = inst.t.k, inst.t.f
           bp.set_blueprint_entity_tags(index, tags)
         end
@@ -174,13 +178,18 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Updating
 
+-- World position of a copy's design origin (the marker, unless it was moved inside the blueprint).
+function M.origin(inst)
+  return transform.world(inst.t, inst.marker.position, inst.origin or { x = 0, y = 0 })
+end
+
 local function context(inst, player)
   local surface = game.surfaces[inst.surface_index]
   if not (surface and inst.marker and inst.marker.valid) then return nil end
   return {
     surface = surface,
     force = inst.force,
-    origin = inst.marker.position,
+    origin = M.origin(inst),
     t = inst.t,
     player = player,
     scratch = storage.scratch[1],
