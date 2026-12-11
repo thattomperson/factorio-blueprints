@@ -13,3 +13,4 @@ package.json        export-ignore
 package-lock.json   export-ignore
 CHANGELOG.md        export-ignore
 CONTRIBUTING.md     export-ignore
+portal/             export-ignore

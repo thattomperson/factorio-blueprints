@@ -1,0 +1,7 @@
+{
+  "title": "Blueprint Designer",
+  "summary": "Design blueprints on a dedicated editor surface, keep tiered versions of each design, and update every placed copy at once when the master changes.",
+  "category": "utilities",
+  "tags": ["blueprints"],
+  "source_url": "https://github.com/thattomperson/factorio-blueprints"
+}
