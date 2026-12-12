@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.10
+Date: 2026-12-12
+  Features:
+    - Add test pipes (infinity pipes) to the designer.
+    - Stop putting the blueprint in the cursor on save and exit.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.9
 Date: 2026-12-12
   Features:

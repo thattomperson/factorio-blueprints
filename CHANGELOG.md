@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.10](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.9...v0.2.10) (2026-12-12)
+
+### Features
+
+* add test pipes (infinity pipes) to the designer ([be573dc](https://github.com/thattomperson/factorio-blueprints/commit/be573dc60bf49dae59c4817586a0a8dfea62a175))
+* stop putting the blueprint in the cursor on save and exit ([12904e7](https://github.com/thattomperson/factorio-blueprints/commit/12904e7b883145fb77fc5cdf206024deb1f2425d))
+
 ## [0.2.9](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.8...v0.2.9) (2026-12-12)
 
 ### Features
