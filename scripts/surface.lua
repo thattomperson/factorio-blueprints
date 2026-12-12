@@ -10,6 +10,8 @@
 -- Before 0.2.9 all cells shared one surface, "bpd-designer", in a grid (row = design, column = tier, 256-tile
 -- spacing, 224x224 design areas). M.migrate moves those cells onto their own surfaces.
 
+local forces = require("scripts.forces")
+
 local M = {}
 
 M.PREFIX = "bpd-cell-"
@@ -167,12 +169,13 @@ function M.follow(player)
   local surface = player.surface
   if not M.is_designer(surface) then return end
   surface.request_to_generate_chunks(player.position, 3)
-  M.ensure_radar(surface, player.force, player.position)
+  M.ensure_radar(surface, forces.designer(player.force), player.position)
 end
 
 -- Make sure the cell's surface exists with chunks around the origin, a radar and the marker.
 -- `cell` is the storage record for (design, tier); fields are filled in here.
 function M.prepare_cell(cell, design, force)
+  force = forces.designer(force)
   local surface = M.ensure_surface(cell, design)
   surface.localised_name = M.display_name(design, cell.tier)
 

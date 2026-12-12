@@ -14,6 +14,9 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
   with the blueprint built there. Place ghosts, they build instantly. Deconstruct/upgrade planners act instantly.
 * Press **Ctrl+Alt+B** again, click **Save & return**, or just press Escape: the design is saved and the updated
   blueprint is put in your cursor.
+* **Unlock all research** on the editing bar lets you design with technologies, recipes and qualities your team
+  hasn't researched yet (for future tiers). It only applies on the designer, through a separate designer force;
+  your team's research is never touched. A map setting can turn the button off.
 * With an empty hand, the hotkey opens the **Designs** window: a searchable list of designs on the left and,
   for the selected one, a tier picker, a live camera preview of that tier, its stats, and **Edit**,
   **Get blueprint** and **Placed copies**. Rename a design in place, delete it (asks first; its placed copies are
