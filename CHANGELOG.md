@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.8](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.7...v0.2.8) (2026-12-12)
+
+### Bug Fixes
+
+* cancel unfinished construction work before changing a copy's tier ([bd3a577](https://github.com/thattomperson/factorio-blueprints/commit/bd3a577adf1dea35df2f70635ac83c6f6a150b98))
+* let blueprints that contain the design marker be rotated ([f48d66b](https://github.com/thattomperson/factorio-blueprints/commit/f48d66b7618a13c15f030cde68a21d2613a3efa0))
+* remember where the designs and copies windows were dragged ([a7fd9ec](https://github.com/thattomperson/factorio-blueprints/commit/a7fd9ececa9882011bf20938ddc39b1ca7d688a3))
+
 ## [0.2.7](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.6...v0.2.7) (2026-12-11)
 
 ### Features

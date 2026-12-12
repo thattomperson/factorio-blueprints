@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.8
+Date: 2026-12-12
+  Bugfixes:
+    - Cancel unfinished construction work before changing a copy's tier.
+    - Remember where the designs and copies windows were dragged.
+    - Let blueprints that contain the design marker be rotated.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.7
 Date: 2026-12-11
   Features:
