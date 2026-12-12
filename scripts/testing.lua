@@ -273,16 +273,14 @@ function M.sync_loader(loader)
   return chest
 end
 
--- Give every test loader in an area its chest and remove chests whose loader is gone.
-function M.sweep(surface, area)
+-- Give every test loader on a cell's surface its chest and remove chests whose loader is gone.
+function M.sweep(surface)
   local claimed = {}
-  for _, loader in pairs(surface.find_entities_filtered({ area = area, name = M.LOADER })) do
+  for _, loader in pairs(surface.find_entities_filtered({ name = M.LOADER })) do
     local chest = M.sync_loader(loader)
     if chest then claimed[chest.unit_number] = true end
   end
-  local lt, rb = area.left_top, area.right_bottom
-  local wide = { left_top = { x = lt.x - 1, y = lt.y - 1 }, right_bottom = { x = rb.x + 1, y = rb.y + 1 } }
-  for _, chest in pairs(surface.find_entities_filtered({ area = wide, name = M.LOADER_CHEST })) do
+  for _, chest in pairs(surface.find_entities_filtered({ name = M.LOADER_CHEST })) do
     if chest.valid and not claimed[chest.unit_number] then chest.destroy() end
   end
 end
@@ -327,15 +325,9 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Test runs
 
-local function cell_of(position)
-  local id, tier = surf.cell_at(position)
-  local design = id and storage.designs and storage.designs[id]
-  return design and design.tiers[tier]
-end
-
--- Is the design cell holding this position being test-run?
-function M.is_running(position)
-  local cell = cell_of(position)
+-- Is the design cell on this surface being test-run?
+function M.is_running(surface)
+  local cell = surf.cell_of(surface)
   return cell ~= nil and cell.running == true
 end
 
@@ -347,8 +339,10 @@ end
 function M.apply(design, tier)
   local cell = design.tiers[tier]
   if not cell then return end
+  local surface = surf.surface_of(cell)
+  if not surface then return end
   local disabled = not cell.running
-  for _, e in pairs(surf.get().find_entities_filtered({ area = surf.area(design.id, tier) })) do
+  for _, e in pairs(surface.find_entities_filtered({})) do
     if runnable(e) then
       -- Not every entity type can be switched off; skip those rather than stop the whole run.
       pcall(function() if e.disabled_by_script ~= disabled then e.disabled_by_script = disabled end end)
@@ -366,7 +360,9 @@ end
 -- Empty belts, machines and inserter hands in a cell (modules stay), and pick up items lying on the ground.
 -- Test chests keep their settings.
 function M.clear_items(design, tier)
-  for _, e in pairs(surf.get().find_entities_filtered({ area = surf.area(design.id, tier) })) do
+  local surface = surf.surface_of(design.tiers[tier])
+  if not surface then return end
+  for _, e in pairs(surface.find_entities_filtered({})) do
     if e.valid and e.type == "item-entity" then
       e.destroy()
     elseif runnable(e) and e.type ~= "infinity-container" then

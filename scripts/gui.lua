@@ -113,7 +113,7 @@ local function saved(cell) return cell ~= nil and cell.version > 0 end
 
 -- Camera position and zoom that fit a cell's saved contents into a w x h widget.
 local function cell_view(design, tier, w, h)
-  local c = surf.center(design.id, tier)
+  local c = surf.ORIGIN
   local cell = design.tiers[tier]
   local snap = cell and cell.snapshot
   local x1, y1, x2, y2
@@ -130,7 +130,7 @@ local function cell_view(design, tier, w, h)
   else
     x1, y1, x2, y2 = -10, -10, 10, 10
   end
-  -- Snapshot positions are relative to the marker, which sits at the cell centre + 0.5.
+  -- Snapshot positions are relative to the marker, which sits at the surface origin + 0.5.
   local position = { x = c.x + 0.5 + (x1 + x2) / 2, y = c.y + 0.5 + (y1 + y2) / 2 }
   local zoom = math.min(w / ((x2 - x1) * 32), h / ((y2 - y1) * 32))
   zoom = math.max(0.03, math.min(1, zoom))
@@ -140,7 +140,12 @@ end
 local function add_camera(parent, design, tier, w, h)
   local box = parent.add({ type = "frame", style = "deep_frame_in_shallow_frame" })
   local position, zoom = cell_view(design, tier, w, h)
-  local cam = box.add({ type = "camera", position = position, surface_index = surf.get().index, zoom = zoom })
+  local surface = surf.surface_of(design.tiers[tier])
+  if not surface then
+    box.add({ type = "label", caption = { "bpd.no-preview" } })
+    return nil
+  end
+  local cam = box.add({ type = "camera", position = position, surface_index = surface.index, zoom = zoom })
   cam.style.width = w
   cam.style.height = h
   return cam
@@ -956,7 +961,7 @@ function M.on_text_changed(event)
   if tags.bpd == "rename" then
     local design = designs.get(tags.design)
     if design and event.element.text ~= "" then
-      design.name = event.element.text
+      designs.rename(design, event.element.text)
       refresh_list(player)
     end
   elseif tags.bpd == "search" then

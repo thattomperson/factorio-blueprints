@@ -4,20 +4,31 @@ Target: Factorio 2.1 (`factorio_version` in `info.json`). No Space Age dependenc
 
 ## Core idea
 
-The **designer surface** is the source of truth. Every design has a cell on it, and a blueprint item is just an
-export of that cell. Every exported blueprint contains one **design marker** entity carrying tags
+The **designer surfaces** are the source of truth. Every tier of every design (a "cell") has a surface of its
+own, and a blueprint item is just an export of that surface. Every exported blueprint contains one **design marker** entity carrying tags
 `{bpd_design, bpd_tier, bpd_version}`. The marker is what lets the mod recognise its own blueprints, and later
 what identifies each copy placed in the world. The marker has no sprite and no map colour. On the designer it
-sits at the cell centre (the design origin); in an exported blueprint it is moved to the nearest tile inside the
+sits at the surface origin (the design origin); in an exported blueprint it is moved to the nearest tile inside the
 contents' bounding box, so it never adds empty space, and its tags carry `bpd_ox, bpd_oy`: the design origin's
 offset from the moved marker. Placed copies keep that offset to find their origin.
 
 ```
-designer surface (lab tiles, always day, no enemies)
+designer surfaces (lab tiles, always day, no enemies), one per cell, marker at (0.5, 0.5)
             tier 1        tier 2        tier 3
-design 1  [ cell 1,1 ]  [ cell 1,2 ]  [ cell 1,3 ]     cell = 224x224 design area,
-design 2  [ cell 2,1 ]  [ cell 2,2 ]                   256-tile spacing, marker at centre
+design 1  bpd-cell-1    bpd-cell-2    bpd-cell-5        shown in game as "<design> - T<n>"
+design 2  bpd-cell-3    bpd-cell-4                      no size limit: nothing else shares a surface
 ```
+
+Since 0.2.9. Before that every cell shared one surface, `bpd-designer`, in a grid (row = design, column = tier,
+224x224 design areas at 256-tile spacing), and players panning in remote view could end up editing the wrong
+tier. On load, `surface.migrate` clones each old cell onto its own surface (old cell centre -> new origin, so
+stored snapshots, tiles and exports, which are all relative to the marker, stay valid), moves anyone editing,
+and deletes `bpd-designer`.
+
+Why one surface per (design, tier) rather than one per tier: designs sharing a tier surface would still need a
+fixed spacing between them, which is a size limit. The cost is one surface per tier of every design; each is an
+empty lab surface whose chunks are only generated where something is built or looked at, deleting a tier or
+design deletes its surface, and surface names use a counter so numbers are never reused.
 
 ## Part 1: editor surface (built, v0.1.0)
 
@@ -27,21 +38,22 @@ design 2  [ cell 2,1 ]  [ cell 2,2 ]                   256-tile spacing, marker 
   * holding a blueprint book: import it (see "Blueprint books" below) and open the Designs window.
   * on the designer: save and return. The fresh blueprint lands in your cursor.
   * otherwise: open the Designs window (rename, Edit, Get blueprint, New design).
-* You view the designer through **remote view**, so your character stays put and safe. An invisible void-powered
-  radar per cell keeps it live-visible.
+* You view the designer through **remote view**, so your character stays put and safe. Invisible void-powered
+  radars keep it live-visible: one at the origin, and more on a 384-tile grid wherever an editor looks (the
+  periodic pass also generates chunks around the view), so a design can grow in any direction.
+* Switching to another cell's surface from remote view saves the cell you were on and edits that one instead.
 * Creative rules on the designer only: ghosts are revived instantly (modules filled in), deconstruction marks
   delete instantly, upgrade marks replace instantly. Entities are `disabled_by_script` so designs cost no UPS.
-  Building outside a design area is refused.
 * Leaving remote view any other way (Escape, switching surface) auto-saves.
 * Each save normalises the cell (positions relative to the marker) and bumps the tier's `version` only if
   something actually changed. That snapshot is the input for parts 2 and 3.
 
 Known gaps in 0.1: editing a library blueprint gives you an updated *copy* in the cursor rather than overwriting
-the library entry; blueprints bigger than 224x224 get clipped.
+the library entry; blueprints bigger than 224x224 got clipped (fixed in 0.2.9 by per-cell surfaces).
 
 ## Part 2: tiers / upgrades (built, v0.2.0)
 
-* "New tier" button on the editing bar copies tier N's cell into tier N+1 (one column right), then you edit it,
+* "New tier" button on the editing bar clones tier N's whole surface onto a new surface for tier N+1, then you edit it,
   e.g. swap stone furnaces for steel furnaces.
 * **Diff engine** (shared with part 3): compare two snapshots by (position, name, direction):
   * same position, different entity of the same footprint and upgrade-compatible -> `order_upgrade`
@@ -57,8 +69,8 @@ the library entry; blueprints bigger than 224x224 get clipped.
   earlier change (T1 -> T2 -> T3 before bots finish T2) can't block the new requests. The new plan is made
   against what is really built: each copy keeps a `trail` of earlier (tier, version) states while their work
   may be unfinished, and entities whose orders were cancelled are matched to those snapshots.
-* "Delete tier" removes tier N: cells N+1.. are cloned one column left (the last column is wiped back to lab
-  tiles), cell records and placed copies on later tiers are renumbered, and copies of tier N are unlinked (their
+* "Delete tier" removes tier N: its surface is deleted, cell records (and their surface names) and placed copies
+  on later tiers are renumbered, and copies of tier N are unlinked (their
   marker is destroyed, buildings stay). Tier numbers stay stable for blueprints already saved: each design keeps
   `deleted_tiers` (in order) and every marker is tagged `bpd_rev = #deleted_tiers`, so an old blueprint's
   `bpd_tier` is replayed through later deletions (`designs.resolve_tier`). A blueprint of a deleted tier is
