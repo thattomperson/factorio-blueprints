@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.11](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.10...v0.2.11) (2026-12-12)
+
+### Bug Fixes
+
+* use the pipe icon for test pipes ([2e5f3cc](https://github.com/thattomperson/factorio-blueprints/commit/2e5f3ccd535551fcbb68906692b82f4f7111c826))
+
 ## [0.2.10](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.9...v0.2.10) (2026-12-12)
 
 ### Features
