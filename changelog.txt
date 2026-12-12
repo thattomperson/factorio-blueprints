@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.9
+Date: 2026-12-12
+  Features:
+    - Give every design tier its own surface with no size limit.
+    - Test designs with real items using test loaders, chests and power.
+    - Unlock all research while designing, on a separate designer force.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.8
 Date: 2026-12-12
   Bugfixes:

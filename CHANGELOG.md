@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.9](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.8...v0.2.9) (2026-12-12)
+
+### Features
+
+* give every design tier its own surface with no size limit ([78f11f1](https://github.com/thattomperson/factorio-blueprints/commit/78f11f179de6a67d42faec41e0042b3ad0cdc2fa))
+* test designs with real items using test loaders, chests and power ([7c66fde](https://github.com/thattomperson/factorio-blueprints/commit/7c66fde60c8f1a1a9489db1fc6bfab03db82c3a8))
+* unlock all research while designing, on a separate designer force ([31ff6b9](https://github.com/thattomperson/factorio-blueprints/commit/31ff6b9676002d841ec60bb440e382e753f4ddcd))
+
 ## [0.2.8](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.7...v0.2.8) (2026-12-12)
 
 ### Bug Fixes
