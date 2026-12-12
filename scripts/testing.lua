@@ -6,9 +6,10 @@
 --                          (an infinity chest) on its container side: an output loader is a source of whatever
 --                          its lane filters name, an input loader is a sink that deletes what it takes in.
 --   bpd-test-chest         infinity chest the player configures, for designs fed or emptied by inserters.
+--   bpd-test-pipe          infinity pipe the player configures, a source or sink of one fluid.
 --   bpd-test-power         electric energy interface.
--- Saved blueprints never contain them (see strip): each test loader or test chest becomes a display panel that
--- says what it fed in (per lane) or took out, tagged so that pasting it back on the designer restores the
+-- Saved blueprints never contain them (see strip): each test loader, test chest or test pipe becomes a display
+-- panel that says what it fed in (per lane) or took out, tagged so that pasting it back on the designer restores the
 -- fixture, and test power is dropped.
 --
 -- A cell only runs while a player has switched its test on (cell.running). Otherwise everything on the
@@ -21,11 +22,12 @@ local M = {}
 M.LOADER = "bpd-test-loader"
 M.LOADER_CHEST = "bpd-test-loader-chest"
 M.CHEST = "bpd-test-chest"
+M.PIPE = "bpd-test-pipe"
 M.POWER = "bpd-test-power"
 M.PANEL = "display-panel"
-M.TOOLS = { M.LOADER, M.CHEST, M.POWER }
+M.TOOLS = { M.LOADER, M.CHEST, M.PIPE, M.POWER }
 
-local FIXTURES = { [M.LOADER] = true, [M.LOADER_CHEST] = true, [M.CHEST] = true, [M.POWER] = true }
+local FIXTURES = { [M.LOADER] = true, [M.LOADER_CHEST] = true, [M.CHEST] = true, [M.PIPE] = true, [M.POWER] = true }
 
 -- Never enabled/disabled or emptied by a test run.
 local INFRA = { ["bpd-marker"] = true, ["bpd-editor-radar"] = true }
@@ -116,7 +118,35 @@ local function chest_filters(e)
   return list, settings.remove_unfiltered_items == true
 end
 
--- The display panel that stands in for a test loader or test chest in a saved blueprint (nil for others).
+-- The fluid filter of a test pipe blueprint entity, or nil if no fluid is set.
+local function pipe_filter(e)
+  local f = e.infinity_settings
+  local name = f and name_of(f.name)
+  if not name then return nil end
+  return { name = name, percentage = f.percentage, temperature = f.temperature, mode = f.mode }
+end
+
+-- A pipe that removes fluid ("remove", "at-most", or "exactly" an empty pipe) takes the design's output;
+-- anything else fills the pipe, so it is one of the design's inputs.
+local function pipe_is_sink(f)
+  local mode = f.mode or "at-least"
+  return mode == "remove" or mode == "at-most" or (mode == "exactly" and (f.percentage or 0) <= 0)
+end
+
+-- "Input: [fluid=steam]", with the temperature when it isn't the fluid's default ("Input: [fluid=steam] 500°C").
+function M.pipe_text(f)
+  if not f then return "Fluid: (not set)" end
+  local text = (pipe_is_sink(f) and "Output" or "Input") .. ": [fluid=" .. f.name .. "]"
+  if f.temperature and not pipe_is_sink(f) then
+    local proto = prototypes.fluid and prototypes.fluid[f.name]
+    if not (proto and proto.default_temperature == f.temperature) then
+      text = text .. " " .. string.format("%g", f.temperature) .. "°C"
+    end
+  end
+  return text
+end
+
+-- The display panel that stands in for a test fixture in a saved blueprint (nil for others).
 function M.panel_for(e)
   local text, icon, tags
   if e.name == M.LOADER then
@@ -130,6 +160,11 @@ function M.panel_for(e)
     text = M.list_text(#filters > 0 and "Input" or "Output", filters)
     icon = icon_for(filters[1])
     tags = { kind = "chest", filters = filters, remove = remove }
+  elseif e.name == M.PIPE then
+    local f = pipe_filter(e)
+    text = M.pipe_text(f)
+    icon = f and { type = "fluid", name = f.name } or nil
+    tags = { kind = "pipe", filter = f }
   else
     return nil
   end
@@ -315,6 +350,13 @@ function M.restore(ghost)
       end
       entity.infinity_container_filters = filters
       entity.remove_unfiltered_items = spec.remove == true
+    end
+  elseif spec.kind == "pipe" then
+    ghost.destroy()
+    entity = surface.create_entity({ name = M.PIPE, position = position, force = force, create_build_effect_smoke = false })
+    local f = spec.filter
+    if entity and type(f) == "table" and f.name and prototypes.fluid[f.name] then
+      entity.set_infinity_pipe_filter({ name = f.name, percentage = f.percentage, temperature = f.temperature, mode = f.mode })
     end
   else
     return nil

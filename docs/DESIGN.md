@@ -36,7 +36,7 @@ design deletes its surface, and surface names use a counter so numbers are never
   * holding a blueprint (inventory item or library record): open it on the designer. If it already has our
     marker, go to that design's cell; otherwise import it into a new design.
   * holding a blueprint book: import it (see "Blueprint books" below) and open the Designs window.
-  * on the designer: save and return. The fresh blueprint lands in your cursor.
+  * on the designer: save and return. The blueprint stays in the mod; take it from the Designs window (Get).
   * otherwise: open the Designs window (rename, Edit, Get blueprint, New design).
 * You view the designer through **remote view**, so your character stays put and safe. Invisible void-powered
   radars keep it live-visible: one at the origin, and more on a 384-tile grid wherever an editor looks (the
@@ -104,15 +104,17 @@ the library entry; blueprints bigger than 224x224 got clipped (fixed in 0.2.9 by
 
 * Fixtures are the mod's own hidden prototypes, placed from editing-bar buttons (`cursor_ghost`), so design
   loaders/chests are never mistaken for them: `bpd-test-loader` (loader-1x1, `per_lane_filters`, 2 filters),
-  `bpd-test-chest` (infinity chest, `gui_mode = "all"`), `bpd-test-power` (electric energy interface). Each test
+  `bpd-test-chest` (infinity chest, `gui_mode = "all"`), `bpd-test-pipe` (infinity pipe, `gui_mode = "all"`),
+  `bpd-test-power` (electric energy interface). Each test
   loader gets a hidden, unselectable, not-blueprintable `bpd-test-loader-chest` on its container side, filtered
   to a stack of each lane item and set to remove unfiltered items (so an input loader is a sink). The 30-tick
   settle sweep keeps those chests in step (moved on rotate, refilled on filter change, removed with the loader).
 * Test runs: `cell.running` per tier. On, everything in the cell has `disabled_by_script = false`; things built or
   revived during a run run too. Leaving the cell (no other editor on it) stops the run. New tiers start stopped.
 * Saving (`designs.save`) and hand-made blueprints on the designer (`on_player_setup_blueprint`) run
-  `testing.strip`: test loaders/chests become `display-panel` entities (text like
-  `Input: left [item=iron-plate], right [item=copper-plate]`, `always_show`), tagged `bpd_test` with the fixture's
+  `testing.strip`: test loaders/chests/pipes become `display-panel` entities (text like
+  `Input: left [item=iron-plate], right [item=copper-plate]` or `Output: [fluid=water]`; a pipe in `remove`,
+  `at-most` or `exactly 0%` mode counts as a sink, `always_show`), tagged `bpd_test` with the fixture's
   settings; test power is dropped; entity numbers are made contiguous and wires touching fixtures removed. The
   strip happens before snapshotting, so snapshots, copy updates, force match, tier diffs and books all see the
   panels. A tagged panel ghost revived on the designer is rebuilt as its fixture. Fixture ghosts in the world are

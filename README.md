@@ -12,8 +12,8 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
 
 * Hold a blueprint and press **Ctrl+Alt+B** (or the shortcut-bar button): you're taken to the designer surface
   with the blueprint built there. Place ghosts, they build instantly. Deconstruct/upgrade planners act instantly.
-* Press **Ctrl+Alt+B** again, click **Save & return**, or just press Escape: the design is saved and the updated
-  blueprint is put in your cursor.
+* Press **Ctrl+Alt+B** again, click **Save & return**, or just press Escape: the design is saved. Nothing is added
+  to your inventory: take the blueprint from the Designs window with **Get blueprint** when you need it.
 * **Unlock all research** on the editing bar lets you design with technologies, recipes and qualities your team
   hasn't researched yet (for future tiers). It only applies on the designer, through a separate designer force;
   your team's research is never touched. A map setting can turn the button off.
@@ -27,14 +27,16 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
 * The editing bar has a **Run test** button (play/pause). While it is on, every building in the tier you are editing
   runs; otherwise designs stay switched off and cost nothing. Leaving the designer stops the test. The reset button
   empties belts, machines and inserters again (modules stay).
-* Three test tools sit next to it, and they only exist on the designer:
+* Four test tools sit next to it, and they only exist on the designer:
   * **Test loader**: set an item on each lane. Facing out of your design it feeds the belt; turned round (R) it takes
     items off the belt and deletes them. The mod keeps a supply chest behind it for you.
   * **Test chest**: an infinity chest, for inserters to take from or put into.
+  * **Test pipe**: an infinity pipe. Pick a fluid and set it to fill the pipe (a source) or empty it (a sink).
   * **Test power**: unlimited electricity. Connect it to your poles.
-* None of them end up in saved or exported blueprints. Each test loader and test chest is replaced by a
-  **display panel** saying what goes in (per lane for loaders) or that items come out there, so whoever builds the
-  blueprint knows what to feed it. Test power is left out. Loaders and chests that are part of your design are
+* None of them end up in saved or exported blueprints. Each test loader, test chest and test pipe is
+  replaced by a **display panel** saying what goes in (per lane for loaders, the fluid for pipes) or that things come
+  out there, so whoever builds the
+  blueprint knows what to feed it. Test power is left out. Loaders, chests and pipes that are part of your design are
   ordinary entities and are always kept.
 * Paste or import one of those blueprints on the designer again and the panels turn back into the test tools.
 

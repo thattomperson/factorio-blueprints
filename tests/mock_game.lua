@@ -6,6 +6,7 @@ prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["re
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
 defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1}, direction={north=0, east=4, south=8, west=12} }
 prototypes.item = { ["iron-plate"]={stack_size=100}, ["copper-plate"]={stack_size=100}, coal={stack_size=50} }
+prototypes.fluid = { water={default_temperature=15}, steam={default_temperature=15}, ["crude-oil"]={default_temperature=25} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config=f end,
   on_event=function(e,f) if type(e)=="table" then for _,n in pairs(e) do handlers[n]=f end else handlers[e]=f end end }
 storage = {}
@@ -21,6 +22,9 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
     e.set_filter=function(i,f) e.filters[i]=f end
     -- loader_container: the infinity chest on the side items flow from/to (what testing.lua assumes)
     setmetatable(e, nil) end
+  if p.name=="bpd-test-pipe" then e.type="infinity-pipe"
+    e.get_infinity_pipe_filter=function() return e.pipe_filter end
+    e.set_infinity_pipe_filter=function(f) e.pipe_filter=f end end
   if p.name=="bpd-test-loader-chest" or p.name=="bpd-test-chest" then e.type="infinity-container" e.infinity_container_filters={} e.remove_unfiltered_items=false end
   e.destroy=function() rawset(e,'valid',false) end
   e.silent_revive=function() e.valid=false
@@ -107,6 +111,7 @@ function blueprint_stack()
   st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and (p.force==nil or e.force==nil or e.force==p.force or e.force.name==p.force) and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
       local b={entity_number=#r+1,name=e.name,position=e.position, wires=e.bp_wires}
       if e.type=="loader-1x1" or e.name=="loader" then b.type=e.loader_type b.direction=(e.direction~=0) and e.direction or nil b.filters={} for i,f in pairs(e.filters or {}) do b.filters[#b.filters+1]={index=i,name=f.name,quality=f.quality} end end
+      if e.name=="bpd-test-pipe" then b.infinity_settings=e.pipe_filter end
       if e.name=="bpd-test-chest" then b.infinity_settings={filters=e.infinity_container_filters, remove_unfiltered_items=e.remove_unfiltered_items} end
       r[#r+1]=b end end local tl={} for k,n in pairs(p.surface.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
     if #(prototypes.tile[n].items_to_place_this or {})>0 and x>=a.left_top.x and x<a.right_bottom.x and y>=a.left_top.y and y<a.right_bottom.y then tl[#tl+1]={name=n, position={x=x,y=y}} end end
@@ -191,8 +196,10 @@ farbuilt.destroy()
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 check(storage.editing[1]==nil and player.controller_type==1, "left designer")
 check(storage.designs[1].tiers[1].version==1, "version 1 after first save")
-check(player.cursor_stack.imported and player.cursor_stack.imported:find("bpd_design"), "blueprint with marker tags delivered to cursor")
--- 5. hold the delivered blueprint -> edits same design, not a new import
+check(not player.cursor_stack.valid_for_read, "saving does not put the blueprint in the cursor")
+-- 5. get the blueprint from the Designs window, hold it -> edits same design, not a new import
+handlers.on_gui_click({player_index=1, element={tags={bpd="get", design=1, tier=1}}})
+check(player.cursor_stack.imported and player.cursor_stack.imported:find("bpd_design"), "Get blueprint puts the saved blueprint with marker tags in the cursor")
 player.cursor_stack.ents = storage.scratch[1].ents
 handlers["bpd-toggle"]({player_index=1})
 check(storage.editing[1] and storage.editing[1].design_id==1 and storage.next_design_id==2, "re-editing own blueprint reuses design")
@@ -854,6 +861,11 @@ do
   local tchest = built{name="bpd-test-chest", position={x=-6.5, y=2.5}}
   tchest.infinity_container_filters = {{name="coal", count=50, mode="at-least", index=1}}
   local power = built{name="bpd-test-power", position={x=-8, y=-8}}
+  local wsrc = built{name="bpd-test-pipe", position={x=-6.5, y=5.5}}
+  wsrc.set_infinity_pipe_filter({name="water", percentage=1, temperature=15, mode="at-least"})
+  local osink = built{name="bpd-test-pipe", position={x=-4.5, y=5.5}}
+  osink.set_infinity_pipe_filter({name="crude-oil", percentage=0, mode="exactly"})
+  local realpipe = built{name="pipe", position={x=-5.5, y=5.5}}
   local belt = built{name="transport-belt", position={x=2.5, y=-5.5}}
   check(real.disabled_by_script==true and belt.disabled_by_script==true, "design entities stay disabled")
 
@@ -880,13 +892,17 @@ do
     if e.name=="display-panel" then panels[#panels+1]=e end end
   check(not names["bpd-test-loader"] and not names["bpd-test-chest"] and not names["bpd-test-power"] and not names["bpd-test-loader-chest"], "no test fixture in the saved blueprint")
   check(names["loader"]==1, "the design's own loader is kept")
-  check(#panels==3, "one display panel per test loader and test chest ("..#panels..")")
+  check(not names["bpd-test-pipe"] and names["pipe"]==1, "test pipes are stripped, the design's own pipe is kept")
+  check(#panels==5, "one display panel per test loader, test chest and test pipe ("..#panels..")")
   local function panel_text(text) for _,p in ipairs(panels) do if p.text==text then return p end end end
   local sp = panel_text("Input: left [item=iron-plate], right [item=copper-plate]")
   check(sp and sp.icon.name=="iron-plate" and sp.always_show, "source panel says what goes on each lane")
   check(sp.tags.bpd_test.kind=="loader" and sp.tags.bpd_test.type=="output", "source panel remembers the loader")
   check(panel_text("Output") ~= nil, "sink panel marks the output")
   check(panel_text("Input: [item=coal]") ~= nil, "test chest panel lists what it supplies")
+  local wp = panel_text("Input: [fluid=water]")
+  check(wp and wp.icon.type=="fluid" and wp.icon.name=="water" and wp.tags.bpd_test.kind=="pipe", "source pipe panel names its fluid")
+  check(panel_text("Output: [fluid=crude-oil]") ~= nil, "a pipe emptying to 0% is a sink")
   local snapnames = {} for _,e in ipairs(td.tiers[1].snapshot) do snapnames[e.name]=true end
   check(snapnames["display-panel"] and not snapnames["bpd-test-loader"], "snapshot (copy updates, tier diffs) sees the panels, not the fixtures")
   local v = td.tiers[1].version
@@ -897,6 +913,10 @@ do
   check(TS.lane_text("Input", {name="coal"}, {name="coal"})=="Input: [item=coal]", "both lanes the same item")
   check(TS.lane_text("Input", nil, {name="coal", quality="rare"})=="Input: right [item=coal,quality=rare]", "single lane with quality")
   check(TS.lane_text("Input", nil, nil)=="Input: (not set)", "unset source")
+  check(TS.pipe_text({name="steam", temperature=500, percentage=1})=="Input: [fluid=steam] 500°C", "non-default temperature is shown")
+  check(TS.pipe_text({name="water", mode="remove"})=="Output: [fluid=water]", "remove mode is a sink")
+  check(TS.pipe_text({name="water", mode="at-most", percentage=0.5})=="Output: [fluid=water]", "at-most mode is a sink")
+  check(TS.pipe_text(nil)=="Fluid: (not set)", "unset pipe")
 
   -- wires touching a fixture are dropped, other wires are renumbered
   local st, ch = TS.strip({
@@ -945,6 +965,11 @@ do
   local rc = designer.find_entity("bpd-test-chest", {x=nc.x-6.5, y=nc.y+2.5})
   check(rc and rc.infinity_container_filters[1].name=="coal", "test chest restored with its filter")
   check(designer.find_entity("loader", {x=nc.x-3.5, y=nc.y+0.5}) ~= nil, "the design's own loader is a loader again")
+  local rp = designer.find_entity("bpd-test-pipe", {x=nc.x-6.5, y=nc.y+5.5})
+  check(rp and rp.pipe_filter and rp.pipe_filter.name=="water" and rp.pipe_filter.mode=="at-least", "test pipe restored with its fluid")
+  local rs = designer.find_entity("bpd-test-pipe", {x=nc.x-4.5, y=nc.y+5.5})
+  check(rs and rs.pipe_filter.name=="crude-oil" and rs.pipe_filter.mode=="exactly", "sink pipe restored")
+  check(designer.find_entity("pipe", {x=nc.x-5.5, y=nc.y+5.5}) ~= nil, "the design's own pipe stays a pipe")
   check(#designer.find_entities_filtered{name="display-panel", }==0, "no stand-in panels left on the designer")
 
   -- a hand-made blueprint on the designer is stripped too
@@ -957,6 +982,9 @@ do
   local wg = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-test-loader", position={x=50.5,y=50.5}}
   handlers.on_built_entity({entity=wg, player_index=1})
   check(not wg.valid, "a test loader ghost outside the designer is removed")
+  local pg = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-test-pipe", position={x=52.5,y=50.5}}
+  handlers.on_built_entity({entity=pg, player_index=1})
+  check(not pg.valid, "a test pipe ghost outside the designer is removed")
   handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 end
 print("all passed")

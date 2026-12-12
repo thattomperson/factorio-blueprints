@@ -35,7 +35,7 @@ end)
 --   otherwise        -> toggle the Designs window
 local function toggle(player)
   if editor.is_editing(player) then
-    editor.leave(player, { save = true, deliver = true })
+    editor.leave(player, { save = true })
     return
   end
 
