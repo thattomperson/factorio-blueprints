@@ -5,6 +5,8 @@
 -- Only the inner HALF-radius square of a cell is the buildable design area;
 -- the rest is a gap so neighbouring designs never touch.
 
+local forces = require("scripts.forces")
+
 local M = {}
 
 M.NAME = "bpd-designer"
@@ -65,6 +67,7 @@ end
 -- Make sure the cell exists: chunks generated, charted, radar, marker, outline.
 -- `cell` is the storage record for (design, tier); fields are filled in here.
 function M.prepare_cell(cell, design, force)
+  force = forces.designer(force)
   local surface = M.get()
   local center = M.center(design.id, cell.tier)
   local area = M.area(design.id, cell.tier)

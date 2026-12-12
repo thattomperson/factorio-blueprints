@@ -14,6 +14,7 @@ local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local surf = require("scripts.surface")
+local forces = require("scripts.forces")
 
 local M = {}
 
@@ -583,6 +584,13 @@ function M.refresh_bar(player)
   row.add({ type = "label", caption = saved(cell) and { "bpd.version", cell.version } or { "bpd.not-saved" } })
   row.add({ type = "line", direction = "vertical" })
 
+  if forces.allowed() and forces.is_designer(player.force) then
+    local on = forces.unlocked(player.force)
+    row.add({ type = "button", caption = { on and "bpd.research-on" or "bpd.research-off" }, toggled = on,
+      tooltip = { "bpd.research-tooltip" }, tags = { bpd = "toggle_research" } })
+    row.add({ type = "line", direction = "vertical" })
+  end
+
   local del = row.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
     tooltip = { "bpd.delete-tier-tooltip" }, tags = { bpd = "delete_tier" } })
   if max <= 1 then
@@ -807,6 +815,8 @@ function M.on_click(event)
     M.refresh_bar(player)
   elseif action == "save_return" then
     editor.leave(player, { save = true, deliver = true })
+  elseif action == "toggle_research" then
+    editor.toggle_research(player)
   elseif action == "new_tier" then
     editor.new_tier(player)
   elseif action == "delete_tier" then

@@ -97,6 +97,33 @@ the library entry; blueprints bigger than 224x224 get clipped.
 * Snapshots of old versions are kept forever (no pruning yet).
 * A blueprint you capture by hand on the designer surface gets the tags of the last *saved* version.
 
+## Designer forces and "Unlock all research"
+
+Every team designs on its own shadow force, `bpd-designer-<team>` (`scripts/forces.lua`):
+
+* Everything on the designer surface belongs to the designer force: cells, radars, markers, and whatever is built
+  or pasted there. Saves capture that force. Old saves are migrated on configuration change.
+* Entering the designer moves the player onto it; leaving (any way) moves them back. Their character follows the
+  player's force, so the designer force is a mutual cease-fire friend of the team, and the team's character
+  bonuses (inventory size, reach, health, robot counts...) are copied onto it so nothing about the character
+  changes. The designer force shares its chart; the team's own chart sharing is not touched.
+* Normally the designer force mirrors the team's research (technologies, levels and script-enabled recipes),
+  re-synced on entering and on every research the team finishes or loses. The editing bar's
+  **Unlock all research** toggle researches everything on the designer force instead, so you can design tiers
+  with buildings, recipes and qualities you haven't reached. The team's real research never changes.
+* The toggle is per team (shared by everyone on the team who is designing) and announced to them. The map setting
+  "Allow unlocking all research in the designer" (runtime, admins) hides it and puts the designer force back on
+  the team's research.
+* Hand-crafting runs on the character, so while on the designer force any queued craft the team can't make is
+  cancelled at once (ingredients refunded), and again on leaving.
+* If no force can be created (64 max), designing happens on the real force as before and the toggle is hidden.
+
+Trade-offs: while designing, the player is on another force, so team chat goes to the designer force, the
+character's personal roboport doesn't help the team's construction, and other mods see an
+`on_player_changed_force`. `research_all_technologies` raises `on_research_finished` for the designer force once
+per unlock. Buildings placed with unlocked tech stay in the design after relocking; placing that blueprint in the
+world gives ghosts that robots build once the team has the research.
+
 ## Blueprint books
 
 * Export: a design maps to a book of its saved tiers' blueprints (tier order, label = design name); "export all"

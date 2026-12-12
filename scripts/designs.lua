@@ -20,6 +20,7 @@
 -- }
 
 local surf = require("scripts.surface")
+local forces = require("scripts.forces")
 local deepcopy = require("scripts.copy")
 
 local M = {}
@@ -291,7 +292,7 @@ local function build_into(player, design, tier, blueprint)
 
   local ghosts = blueprint.build_blueprint({
     surface = surface,
-    force = player.force,
+    force = forces.designer(player.force),
     position = surf.center(design.id, tier),
     build_mode = defines.build_mode.forced,
     raise_built = false,
@@ -397,6 +398,7 @@ M.contain_marker = contain_marker
 
 -- Capture a design cell into a blueprint. Returns the scratch stack holding it (valid until next call).
 function M.save(design, tier, force)
+  force = forces.designer(force)   -- everything on the designer belongs to the team's designer force
   local cell = design.tiers[tier]
   M.settle(design, tier)
   local stack = M.scratch_blueprint()
