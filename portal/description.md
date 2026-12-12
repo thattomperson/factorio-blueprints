@@ -8,6 +8,9 @@ all the copies you've placed when the design changes.
   instantly too.
 * Press **Ctrl+Alt+B** again, click **Save & return**, or just press Escape: the design is saved and the updated
   blueprint is put in your cursor.
+* **Unlock all research** on the editing bar lets you design with technologies, recipes and qualities you
+  haven't researched yet, so you can plan future tiers. It only applies on the designer; your real research is
+  never touched. Server admins can turn it off in the map settings.
 * With an empty hand, the hotkey opens the **Designs** window: a searchable list of designs, and for the
   selected one a tier picker, a live preview, its stats, and **Edit**, **Get blueprint** and **Placed copies**.
   Rename or delete designs, import the blueprint or book you are holding, or start a **New design**.

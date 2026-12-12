@@ -7,7 +7,7 @@ local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
 defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1}, direction={north=0, east=4, south=8, west=12} }
 prototypes.item = { ["iron-plate"]={stack_size=100}, ["copper-plate"]={stack_size=100}, coal={stack_size=50} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config=f end,
-  on_event=function(e,f) if type(e)=="table" then for _,x in ipairs(e) do handlers[x]=f end else handlers[e]=f end end }
+  on_event=function(e,f) if type(e)=="table" then for _,n in pairs(e) do handlers[n]=f end else handlers[e]=f end end }
 storage = {}
 local surfaces, entities = {}, {}
 local function in_area(p, a) if not a then return true end
@@ -25,7 +25,7 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
   e.destroy=function() rawset(e,'valid',false) end
   e.silent_revive=function() e.valid=false
     if e.type=="tile-ghost" then e.surface.set_tiles({{name=e.ghost_name, position={x=math.floor(e.position.x), y=math.floor(e.position.y)}}}) return {}, nil, nil end
-    local r=new_entity{name=e.ghost_name, position=e.position, surface=e.surface, force={name="player"}, direction=e.direction} entities[#entities+1]=r return {}, r, nil end
+    local r=new_entity{name=e.ghost_name, position=e.position, surface=e.surface, force=e.force, direction=e.direction} entities[#entities+1]=r return {}, r, nil end
   local mt = {__newindex=function(t,k,v) if k=='minable' then error('LuaEntity::minable is read only.') end rawset(t,k,v) end}
   if e.type=="loader-1x1" then mt.__index=function(t,k) if k=="loader_container" then
       local v = ({[0]={0,-1},[4]={1,0},[8]={0,1},[12]={-1,0}})[t.direction] local sgn = t.loader_type=="output" and -1 or 1
@@ -46,6 +46,9 @@ local function new_surface(name) local s = {name=name, valid=true, chunks={}}
   s.is_chunk_generated=function(c) return s.chunks[(c.x or c[1])..","..(c.y or c[2])]~=nil end
   s.get_chunks=function() local list={} for _,c in pairs(s.chunks) do list[#list+1]=c end local i=0 return function() i=i+1 return list[i] end end
   s.create_entity=function(p) p.surface=s
+    if type(p.force)=="string" then p.force=game.forces[p.force] elseif p.force==nil then
+      -- unspecified: what a player builds there (on a designer surface that player is on the designer force)
+      p.force=(name:find("^bpd%-cell%-") and game.forces["bpd-designer-player"]) or game.forces.player end
     if p.name and p.name:find("^bpd%-test") then for _,o in ipairs(entities) do if o.valid and o.surface==s and o.position.x==p.position.x and o.position.y==p.position.y and o.type~="entity-ghost" and o.name~="bpd-marker" then return nil end end end
     local e=new_entity(p) entities[#entities+1]=e return e end
   s.find_entity=function(n,p) for _,e in ipairs(entities) do if e.valid and e.surface==s and e.name==n and e.position.x==p.x and e.position.y==p.y then return e end end end
@@ -101,7 +104,7 @@ function blueprint_stack()
   st.get_blueprint_tiles=function() return st.tiles end
   st.set_blueprint_tiles=function(t) st.tiles=t end
   st.is_blueprint_setup=function() return st.ents ~= nil end
-  st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
+  st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and (p.force==nil or e.force==nil or e.force==p.force or e.force.name==p.force) and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
       local b={entity_number=#r+1,name=e.name,position=e.position, wires=e.bp_wires}
       if e.type=="loader-1x1" or e.name=="loader" then b.type=e.loader_type b.direction=(e.direction~=0) and e.direction or nil b.filters={} for i,f in pairs(e.filters or {}) do b.filters[#b.filters+1]={index=i,name=f.name,quality=f.quality} end end
       if e.name=="bpd-test-chest" then b.infinity_settings={filters=e.infinity_container_filters, remove_unfiltered_items=e.remove_unfiltered_items} end
@@ -113,19 +116,42 @@ function blueprint_stack()
   st.set_blueprint_entity_tags=function(i,t) st.ents[i].tags=t end
   st.export_stack=function() return "EXPORT:"..serpent.line(st.ents) end
   st.import_stack=function(s) st.valid_for_read=true st.is_blueprint=true st.imported=s return 0 end
-  st.build_blueprint=function(p) if not p.surface.name:find('^bpd%-') then orders.built[#orders.built+1]={name=st.ents[1].name,pos=p.position,dir=st.ents[1].direction,mode=p.build_mode} return {} end for _,t in ipairs(st.tiles or {}) do p.surface.create_entity{name="tile-ghost", type="tile-ghost", inner_name=t.name, position={x=p.position.x+t.position.x+0.5,y=p.position.y+t.position.y+0.5}} end
-    local g={} for _,e in ipairs(st.ents or {}) do g[#g+1]=p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=e.name, tags=e.tags, direction=e.direction, position={x=p.position.x+e.position.x,y=p.position.y+e.position.y}} end return g end
+  st.build_blueprint=function(p) if not p.surface.name:find('^bpd%-') then orders.built[#orders.built+1]={name=st.ents[1].name,pos=p.position,dir=st.ents[1].direction,mode=p.build_mode} return {} end for _,t in ipairs(st.tiles or {}) do p.surface.create_entity{name="tile-ghost", type="tile-ghost", inner_name=t.name, force=p.force, position={x=p.position.x+t.position.x+0.5,y=p.position.y+t.position.y+0.5}} end
+    local g={} for _,e in ipairs(st.ents or {}) do g[#g+1]=p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=e.name, force=p.force, tags=e.tags, direction=e.direction, position={x=p.position.x+e.position.x,y=p.position.y+e.position.y}} end return g end
   return st end
 game = { surfaces = surfaces, tick=0 }
+-- Forces: technologies, recipes, friends, a couple of character modifiers.
+settings = { global = {} }
+game.forces = {}
+local TECHS = { automation=true, ["advanced-material-processing"]=false, ["advanced-material-processing-2"]=false }
+local RECIPES = { ["stone-furnace"]=true, ["steel-furnace"]=false, ["electric-furnace"]=false }
+local function new_force(name, research)
+  local f = { name=name, valid=true, technologies={}, recipes={}, friends={}, cease={}, share_chart=false,
+    character_inventory_slots_bonus=0, character_health_bonus=0, research_all_calls=0 }
+  for t, r in pairs(TECHS) do f.technologies[t] = { name=t, force=f, enabled=true, level=1, researched=research and r or false } end
+  for r, en in pairs(RECIPES) do f.recipes[r] = { name=r, enabled=research and en or false } end
+  f.chart=function() end
+  f.set_friend=function(o, v) f.friends[o.name] = v end
+  f.set_cease_fire=function(o, v) f.cease[o.name] = v end
+  f.research_all_technologies=function() f.research_all_calls = f.research_all_calls + 1
+    for _, t in pairs(f.technologies) do t.researched = true end
+    for _, r in pairs(f.recipes) do r.enabled = true end
+    f.character_inventory_slots_bonus = 30 f.character_health_bonus = 250 end
+  game.forces[name] = f
+  return f
+end
+new_force("player", true); new_force("neutral", false); new_force("enemy", false)
+game.forces.player.character_inventory_slots_bonus = 10
+game.create_force=function(n) return new_force(n, false) end
 local next_surface_index=2
 game.create_surface=function(n) assert(not surfaces[n], "surface name taken: "..n) local s=new_surface(n) s.index=next_surface_index next_surface_index=next_surface_index+1 surfaces[n]=s surfaces[s.index]=s return s end
 game.delete_surface=function(s) if type(s)=="string" then s=surfaces[s] end s.valid=false surfaces[s.name]=nil surfaces[s.index]=nil
   for _,e in ipairs(entities) do if e.surface==s then e.valid=false end end return true end
-game.forces={player={name="player", chart=function() end}}
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
-local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
-local player = { index=1, valid=true, force=game.forces.player, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
+gui_added={}
+local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, caption=p.caption, toggled=p.toggled, style={}, children={}, valid=true} gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
 player.clear_cursor=function() player.cursor_stack.clear() return true end
@@ -133,6 +159,8 @@ player.set_controller=function(p) assert(p.surface and p.surface.valid ~= false,
 player.exit_remote_view=function() player.controller_type=1 player.surface=nauvis player.position={x=0,y=0} handlers.on_player_controller_changed({player_index=1}) end
 player.create_local_flying_text=function() end
 game.get_player=function() return player end
+game.players={player}
+player.cancel_crafting=function(p) for i, q in ipairs(player.crafting_queue) do if q.index==p.index then table.remove(player.crafting_queue, i) break end end end
 package.path = arg[1].."/?.lua;"..package.path
 require("control")
 handlers.init()
@@ -203,7 +231,7 @@ local wp = T.world(inst.t, inst.marker.position, sf.position)
 local wf = nauvis.create_entity{name="stone-furnace", position=wp}
 -- edit design: replace stone furnace in cell with steel furnace, save -> v2
 handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=1}}})
-for _,e in ipairs(entities) do if e.valid and e.name=="stone-furnace" and e.surface==cs(1,1) then e.valid=false cs(1,1).create_entity{name="steel-furnace", position=e.position} end end
+for _,e in ipairs(entities) do if e.valid and e.name=="stone-furnace" and e.surface==cs(1,1) then e.valid=false cs(1,1).create_entity{name="steel-furnace", position=e.position, force=player.force} end end
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 
 check(d1.tiers[1].version==2 and d1.tiers[1].snapshots[1] ~= nil, "design now v2, v1 snapshot kept")
@@ -676,6 +704,119 @@ do
   handlers.config({})
   local n2 = 0 for _ in pairs(storage.cell_surfaces) do n2 = n2 + 1 end
   check(n == n2, "migration runs only once")
+end
+
+-- ===== designer forces: unlock all research while designing =====
+do
+  local F = game.forces.player
+  local D = game.forces["bpd-designer-player"]
+  local DID; for id in pairs(storage.designs) do DID = id break end
+  local C = {x=0, y=0}
+  local function bar_button()
+    for i = #gui_added, 1, -1 do local el = gui_added[i]
+      if el.valid and el.tags and el.tags.bpd == "toggle_research" then return el end end
+  end
+  local function click(tag) handlers.on_gui_click({player_index=1, element={tags={bpd=tag}}}) end
+  check(D and D.friends.player and F.friends["bpd-designer-player"] and D.cease.player and F.cease["bpd-designer-player"], "designer force is a cease-fire friend of the team")
+  check(D.share_chart and not F.share_chart, "designer force shares its chart; the team's own sharing is untouched")
+  check(player.force == F and storage.editing[1] == nil, "not editing: player is on their real force")
+  check(D.technologies.automation.researched and not D.technologies["advanced-material-processing"].researched, "designer force mirrors the team's research")
+  check(D.character_inventory_slots_bonus == 10, "team's character bonuses copied to the designer force")
+
+  handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=DID}}})
+  check(storage.editing[1] and player.force == D and storage.editing[1].real_force == "player", "editing moves the player onto the designer force")
+  local b = bar_button()
+  check(b and not b.toggled, "editing bar shows the unlock-research button, off")
+  gui_added = {}
+  click("toggle_research")
+  check(storage.research_unlocked.player and D.technologies["advanced-material-processing-2"].researched and D.recipes["electric-furnace"].enabled, "unlock researches everything on the designer force")
+  check(not F.technologies["advanced-material-processing"].researched and not F.recipes["steel-furnace"].enabled, "the real force's research is untouched")
+  check(D.character_inventory_slots_bonus == 10 and D.character_health_bonus == 0, "unlocking doesn't change the character's inventory size or health")
+  check(bar_button() and bar_button().toggled, "button shows unlocked")
+  check(serpent.line(player.printed[#player.printed]):find("research%-unlocked"), "team told who unlocked research")
+
+  -- a ghost of an unresearched building placed on the designer is built, owned by the designer force
+  local g2 = cs(DID,1).create_entity{name="entity-ghost", type="entity-ghost", inner_name="electric-furnace", position={x=C.x+9,y=C.y+9}, force=D}
+  handlers.on_built_entity({entity=g2, player_index=1})
+  local ef = entities[#entities]
+  check(ef.name == "electric-furnace" and ef.force == D, "unresearched ghost revived on the designer force")
+  -- something on the designer still owned by the real force (old save / other mod) is adopted when built
+  local stray = cs(DID,1).create_entity{name="lamp", position={x=C.x+11.5,y=C.y+9.5}, force=F}
+  handlers.script_raised_built({entity=stray})
+  check(stray.force == D, "entity raised on the designer by the real force is handed to the designer force")
+
+  -- hand-crafting what the team can't make is cancelled, the rest stays
+  player.crafting_queue = {{index=1, recipe="stone-furnace", count=2}, {index=2, recipe="electric-furnace", count=1}}
+  player.printed = {}
+  handlers.on_pre_player_crafted_item({player_index=1, queued_count=1})
+  check(#player.crafting_queue == 1 and player.crafting_queue[1].recipe == "stone-furnace", "unresearched hand-craft cancelled, normal craft kept")
+  check(serpent.line(player.printed[1] or {}):find("craft%-blocked"), "player told why")
+
+  -- the team researches something while unlocked: nothing is re-researched
+  local calls = D.research_all_calls
+  F.technologies["advanced-material-processing"].researched = true
+  F.recipes["steel-furnace"].enabled = true
+  handlers.on_research_finished({research=F.technologies["advanced-material-processing"]})
+  check(D.research_all_calls == calls, "team research while unlocked doesn't re-run research_all")
+
+  -- relock: back to mirroring, including what the team just researched
+  click("toggle_research")
+  check(not storage.research_unlocked.player, "toggle off")
+  check(D.technologies["advanced-material-processing"].researched and not D.technologies["advanced-material-processing-2"].researched, "relocked designer force mirrors the team again")
+  check(D.recipes["steel-furnace"].enabled and not D.recipes["electric-furnace"].enabled, "recipes mirrored too")
+  check(ef.valid, "buildings already placed with unresearched tech stay in the design")
+
+  -- the map setting turns the feature off: research mirrored, button gone
+  click("toggle_research")
+  check(D.technologies["advanced-material-processing-2"].researched, "unlocked again")
+  settings.global["bpd-allow-unlock-research"] = { value = false }
+  gui_added = {}
+  handlers.on_runtime_mod_setting_changed({setting="bpd-allow-unlock-research"})
+  check(not D.technologies["advanced-material-processing-2"].researched, "setting off: designer force back to the team's research")
+  check(bar_button() == nil, "setting off: no unlock button")
+  click("toggle_research")
+  check(not D.technologies["advanced-material-processing-2"].researched, "setting off: the toggle does nothing")
+  settings.global["bpd-allow-unlock-research"] = nil
+  handlers.on_runtime_mod_setting_changed({setting="bpd-allow-unlock-research"})
+  check(D.technologies["advanced-material-processing-2"].researched, "setting back on: the team's toggle applies again")
+
+  -- leaving puts the player back; saving still captures what the designer force owns
+  local v = storage.designs[DID].tiers[1].version
+  click("save_return")
+  check(player.force == F and storage.editing[1] == nil, "leaving the designer returns the player to their real force")
+  check(storage.designs[DID].tiers[1].version == v + 1, "save captured the designer-force buildings")
+  local has_ef = false
+  for _, e in ipairs(storage.designs[DID].tiers[1].snapshot) do if e.name == "electric-furnace" then has_ef = true end end
+  check(has_ef, "unresearched building is in the saved blueprint")
+
+  -- escape out of remote view also restores the force
+  handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=DID}}})
+  check(player.force == D, "re-entered on the designer force")
+  player.exit_remote_view()
+  check(player.force == F and storage.editing[1] == nil, "leaving with Escape returns the player to their real force")
+
+  -- a player stuck on the designer force (e.g. the mod errored mid-edit) is sent home
+  player.force = D
+  handlers.on_player_joined_game({player_index=1})
+  check(player.force == F, "stray player on the designer force restored on join")
+
+  -- old saves: designer entities owned by the real force are adopted on configuration change
+  local old = cs(DID,1).create_entity{name="inserter", position={x=C.x+3.5,y=C.y+3.5}, force=F}
+  handlers.config({})
+  check(old.force == D, "configuration change hands old designer entities to the designer force")
+  local all_d = true
+  for _, e in ipairs(cs(7,1).find_entities_filtered{}) do if e.force ~= D then all_d = false end end
+  check(all_d, "cells moved off the old shared surface end up on the designer force")
+  local outside = nauvis.create_entity{name="inserter", position={x=500.5,y=500.5}, force=F}
+  check(outside.force == F, "nothing outside the designer surface changes force")
+
+  -- out of forces (64 max): design on the real force as before, no button
+  local FORCES = require("scripts.forces")
+  local team2 = new_force("team2", true)
+  local real_create = game.create_force
+  game.create_force = function() error("Too many forces") end
+  check(FORCES.designer(team2) == team2, "no free force: designing falls back to the real force")
+  game.create_force = real_create
 end
 
 -- ===== test sources and sinks =====

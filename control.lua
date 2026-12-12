@@ -5,8 +5,10 @@ local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local gui = require("scripts.gui")
 local testing = require("scripts.testing")
+local forces = require("scripts.forces")
 
 local function init()
+  forces.init()
   designs.init()
   editor.init()
   instances.init()
@@ -14,7 +16,17 @@ local function init()
 end
 
 script.on_init(init)
-script.on_configuration_changed(init)
+script.on_configuration_changed(function()
+  init()
+  -- Saves from before designer forces (and cells just moved by surf.migrate): hand designer surfaces'
+  -- contents to the designer forces, pick up technologies added by mods, and send home anyone stuck on a
+  -- designer force.
+  for _, surface in pairs(game.surfaces) do
+    if surf.is_designer(surface) then forces.adopt_surface(surface) end
+  end
+  forces.sync_all()
+  forces.restore_strays(editor.is_editing)
+end)
 
 -- Hotkey / shortcut:
 --   on the designer  -> save & return
@@ -112,4 +124,18 @@ script.on_event(defines.events.on_surface_deleted, surf.on_surface_deleted)
 
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil
+end)
+
+script.on_event({ defines.events.on_research_finished, defines.events.on_research_reversed }, forces.on_research_changed)
+script.on_event(defines.events.on_pre_player_crafted_item, forces.on_pre_player_crafted_item)
+script.on_event(defines.events.on_player_joined_game, function()
+  forces.restore_strays(editor.is_editing)
+end)
+script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
+  if event.setting ~= forces.SETTING then return end
+  forces.sync_all()
+  for index in pairs(storage.editing) do
+    local p = game.get_player(index)
+    if p and p.valid then editor.on_change(p) end
+  end
 end)

@@ -1,9 +1,12 @@
 -- Entering and leaving the designer surface, and the "creative" build rules that apply there.
 --
--- storage.editing[player_index] = { design_id, tier }
+-- storage.editing[player_index] = { design_id, tier, real_force }
 -- The player views the cell's own designer surface through remote view; their character stays where it was.
+-- While editing, the player is on their team's designer force (see scripts/forces.lua); real_force is the
+-- force they go back to.
 
 local surf = require("scripts.surface")
+local forces = require("scripts.forces")
 local designs = require("scripts.designs")
 local instances = require("scripts.instances")
 local testing = require("scripts.testing")
@@ -66,14 +69,17 @@ function M.enter(player, design, tier)
     storage.editing[player.index] = nil
     release(current.design_id, current.tier)
   end
+  local real_force = current and current.real_force
+  if not current then real_force = forces.join(player) end
   local cell = designs.ensure_tier(design, tier, player.force)
 
   if not current then player.clear_cursor() end
   view(player, cell)
 
-  storage.editing[player.index] = { design_id = design.id, tier = tier }
+  storage.editing[player.index] = { design_id = design.id, tier = tier, real_force = real_force }
   if not on_designer(player) then
     storage.editing[player.index] = nil
+    forces.restore(player, real_force)
     player.print({ "bpd.enter-failed" })
     return false
   end
@@ -100,6 +106,7 @@ function M.leave(player, opts)
     player.exit_remote_view()
     storage.transitioning[player.index] = nil
   end
+  forces.restore(player, ed.real_force)
 
   if design and saved and opts.deliver ~= false then
     designs.give(player, design, ed.tier)
@@ -222,6 +229,7 @@ function M.on_built(event)
     reject(entity, event.player_index)
     return
   end
+  forces.adopt(entity)
   if entity.type == "entity-ghost" or entity.type == "tile-ghost" then
     entity = designs.instant_revive(entity)
   elseif entity.name ~= designs.MARKER then
@@ -240,6 +248,20 @@ function M.on_loader_changed(event)
   local entity = event.entity or event.destination
   if entity and entity.valid and entity.name == testing.LOADER and is_designer(entity) then
     testing.sync_loader(entity)
+  end
+end
+
+-- Toggle "unlock all research" for the player's team and refresh everyone of that team on the designer.
+function M.toggle_research(player)
+  if not (M.is_editing(player) and forces.allowed()) then return end
+  local on = forces.set_unlocked(player.force, not forces.unlocked(player.force))
+  local real = forces.real(player.force)
+  for index, _ in pairs(storage.editing) do
+    local p = game.get_player(index)
+    if p and p.valid and forces.real(p.force) == real then
+      p.print({ on and "bpd.research-unlocked" or "bpd.research-relocked", player.name })
+      M.on_change(p)
+    end
   end
 end
 
