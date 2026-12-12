@@ -247,7 +247,7 @@ end
 
 -- Tiles a blueprint can hold (placeable by an item); natural ground is never touched by force match.
 local blueprintable
-local function blueprintable_tiles()
+function M.blueprintable_tiles()
   if not blueprintable then
     blueprintable = {}
     for name, proto in pairs(prototypes.tile) do
@@ -274,7 +274,7 @@ function M.force_match_tiles(ctx, tiles, area, counts)
       g.destroy()
     end
   end
-  local names = blueprintable_tiles()
+  local names = M.blueprintable_tiles()
   if #names > 0 then
     for _, tile in pairs(ctx.surface.find_tiles_filtered({ area = box, name = names })) do
       local p = tile.position
@@ -288,6 +288,144 @@ function M.force_match_tiles(ctx, tiles, area, counts)
     if place_tile(ctx, t.name, world_tile(ctx, t)) then counts.add = counts.add + 1 end
   end
   return counts
+end
+
+---------------------------------------------------------------------------------------------------
+-- Pending work from earlier changes. Moving a copy T1 -> T2 -> T3 before robots finish T2 leaves T2's
+-- ghosts, upgrade orders and deconstruction orders behind, and they block the T3 requests. So before a
+-- copy changes, every pending request inside its area is cancelled and the new plan is made against
+-- what is really built there.
+
+local function inside(area, p)
+  return p.x >= area.left_top.x and p.x <= area.right_bottom.x
+    and p.y >= area.left_top.y and p.y <= area.right_bottom.y
+end
+
+local function tile_key(x, y) return math.floor(x) .. "," .. math.floor(y) end
+
+-- Cancel every construction request of ctx.force inside `area`: entity and tile ghosts are destroyed,
+-- upgrade and deconstruction orders (entities and tiles) are cancelled. Entities named in `keep` are skipped.
+-- Returns { count, ghosts = { ["name@pos"] = true }, touched = { [pos] = entity name }, tiles = { ["x,y"] = true } }
+-- with world positions, describing what was cancelled.
+function M.cancel_pending(ctx, area, keep)
+  local pending = { count = 0, ghosts = {}, touched = {}, tiles = {} }
+  if not area then return pending end
+  local box = { area.left_top, area.right_bottom }
+  for _, e in pairs(ctx.surface.find_entities_filtered({ area = box, force = ctx.force })) do
+    if e.valid and inside(area, e.position) then
+      local p = e.position
+      if e.type == "entity-ghost" then
+        if not (keep and keep[e.ghost_name]) then
+          pending.ghosts[e.ghost_name .. "@" .. pos_key(p)] = true
+          e.destroy()
+          pending.count = pending.count + 1
+        end
+      elseif e.type == "tile-ghost" then
+        pending.tiles[tile_key(p.x, p.y)] = true
+        e.destroy()
+        pending.count = pending.count + 1
+      elseif not IGNORED_TYPES[e.type] and not (keep and keep[e.name]) then
+        local hit = false
+        if e.to_be_upgraded() then e.cancel_upgrade(ctx.force, ctx.player) hit = true end
+        if e.to_be_deconstructed() then e.cancel_deconstruction(ctx.force, ctx.player) hit = true end
+        if hit then
+          pending.touched[pos_key(p)] = e.name
+          pending.count = pending.count + 1
+        end
+      end
+    end
+  end
+  local names = M.blueprintable_tiles()
+  if #names > 0 then
+    for _, tile in pairs(ctx.surface.find_tiles_filtered({ area = box, name = names })) do
+      if tile.to_be_deconstructed(ctx.force) then
+        tile.cancel_deconstruction(ctx.force, ctx.player)
+        pending.tiles[tile_key(tile.position.x, tile.position.y)] = true
+        pending.count = pending.count + 1
+      end
+    end
+  end
+  return pending
+end
+
+local function with_name(e, name)
+  local c = deepcopy(e)
+  c.name = name
+  return c
+end
+
+-- The snapshot that describes what is really at a copy after `pending` was cancelled. `old` is the
+-- snapshot the copy was last moved to; `prior` lists the snapshots of earlier moves whose work may
+-- also be unfinished (oldest first). Entities whose orders were cancelled are taken as they really are,
+-- ghosts that were cancelled before being built are dropped, and everything else is as `old` says.
+function M.effective(ctx, old, prior, pending)
+  if pending.count == 0 then return old end
+  local prior_by = {}
+  for _, snap in ipairs(prior or {}) do
+    for _, e in pairs(snap) do
+      prior_by[e.name .. "@" .. pos_key(transform.world(ctx.t, ctx.origin, e.position))] = e
+    end
+  end
+  local out, covered = {}, {}
+  for _, o in pairs(old) do
+    local w = transform.world(ctx.t, ctx.origin, o.position)
+    local wk = pos_key(w)
+    covered[wk] = true
+    local actual = pending.touched[wk]
+    if actual then
+      out[#out + 1] = prior_by[actual .. "@" .. wk] or (actual == o.name and o) or with_name(o, actual)
+    elseif pending.ghosts[o.name .. "@" .. wk] then
+      local e = find_at(ctx, o.name, w)
+      if e and e.type ~= "entity-ghost" then out[#out + 1] = o end   -- otherwise it was never built
+    else
+      out[#out + 1] = o
+    end
+  end
+  -- Leftovers of earlier tiers that were waiting to be deconstructed.
+  for wk, name in pairs(pending.touched) do
+    local e = not covered[wk] and prior_by[name .. "@" .. wk]
+    if e then out[#out + 1] = e end
+  end
+  return out
+end
+
+-- Tile counterpart of M.effective.
+function M.effective_tiles(ctx, old, prior, pending)
+  if pending.count == 0 then return old end
+  local prior_by = {}
+  for _, list in ipairs(prior or {}) do
+    for _, t in pairs(list) do
+      local p = world_tile(ctx, t)
+      prior_by[t.name .. "@" .. tile_key(p.x, p.y)] = t
+    end
+  end
+  local out, covered = {}, {}
+  local function actual(k)
+    local x, y = k:match("^(-?%d+),(-?%d+)$")
+    local tile = ctx.surface.get_tile(tonumber(x), tonumber(y))
+    return tile.valid and tile.name or nil
+  end
+  for _, t in pairs(old or {}) do
+    local p = world_tile(ctx, t)
+    local k = tile_key(p.x, p.y)
+    covered[k] = true
+    if pending.tiles[k] then
+      local name = actual(k)
+      if name == t.name then out[#out + 1] = t
+      elseif name and prior_by[name .. "@" .. k] then out[#out + 1] = prior_by[name .. "@" .. k]
+      end   -- otherwise the tile was never laid
+    else
+      out[#out + 1] = t
+    end
+  end
+  for k in pairs(pending.tiles) do
+    if not covered[k] then
+      local name = actual(k)
+      local t = name and prior_by[name .. "@" .. k]
+      if t then out[#out + 1] = t end
+    end
+  end
+  return out
 end
 
 -- World footprint of a snapshot at a copy (bounding box of all its entities).
