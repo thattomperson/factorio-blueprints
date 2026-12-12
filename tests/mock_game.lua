@@ -91,7 +91,7 @@ game = { surfaces = surfaces, tick=0 }
 game.create_surface=function(n) local s=new_surface(n) s.index=2 surfaces[n]=s surfaces[2]=s return s end
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
-local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, force={chart=function() end}, controller_type=1, surface=nauvis, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
@@ -257,6 +257,28 @@ handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text
 check(#U().refs.list.items==0, "search filters the list")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
 check(#U().refs.list.items==1, "clearing the search shows it again")
+-- the window keeps the place the player dragged it to when it is rebuilt
+local w0 = player.gui.screen.bpd_window
+check(w0.auto_center == true and w0.location == nil, "designs window opens centred")
+w0.location = {x=40, y=60}
+handlers.on_gui_location_changed({player_index=1, element=w0})
+require("scripts.gui").open_window(player)
+local w1 = player.gui.screen.bpd_window
+check(w1 ~= w0 and w1.location.x==40 and w1.location.y==60 and not w1.auto_center, "rebuilt window stays where it was dragged")
+w1.location = {x=70, y=90}
+handlers.on_gui_location_changed({player_index=1, element=w1})
+require("scripts.gui").open_copies(player, 1)
+check(player.gui.screen.bpd_copies.auto_center == true, "copies window has its own position (still centred)")
+local c0 = player.gui.screen.bpd_copies
+c0.location = {x=5, y=6}
+handlers.on_gui_location_changed({player_index=1, element=c0})
+require("scripts.gui").open_copies(player, 1)
+check(player.gui.screen.bpd_copies.location.x==5, "copies window remembers its own position")
+require("scripts.gui").open_window(player)
+check(player.gui.screen.bpd_window.location.y==90, "designs window position is kept separately")
+require("scripts.gui").forget_locations({player_index=1})
+require("scripts.gui").open_window(player)
+check(player.gui.screen.bpd_window.auto_center == true and player.gui.screen.bpd_window.location == nil, "resolution change re-centres")
 handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-hold", "import with an empty cursor asks for a blueprint")
 handlers.on_gui_click({player_index=1, element={tags={bpd="new"}}})
