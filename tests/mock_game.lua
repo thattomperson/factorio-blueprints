@@ -191,8 +191,10 @@ farbuilt.destroy()
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 check(storage.editing[1]==nil and player.controller_type==1, "left designer")
 check(storage.designs[1].tiers[1].version==1, "version 1 after first save")
-check(player.cursor_stack.imported and player.cursor_stack.imported:find("bpd_design"), "blueprint with marker tags delivered to cursor")
--- 5. hold the delivered blueprint -> edits same design, not a new import
+check(not player.cursor_stack.valid_for_read, "saving does not put the blueprint in the cursor")
+-- 5. get the blueprint from the Designs window, hold it -> edits same design, not a new import
+handlers.on_gui_click({player_index=1, element={tags={bpd="get", design=1, tier=1}}})
+check(player.cursor_stack.imported and player.cursor_stack.imported:find("bpd_design"), "Get blueprint puts the saved blueprint with marker tags in the cursor")
 player.cursor_stack.ents = storage.scratch[1].ents
 handlers["bpd-toggle"]({player_index=1})
 check(storage.editing[1] and storage.editing[1].design_id==1 and storage.next_design_id==2, "re-editing own blueprint reuses design")

@@ -832,7 +832,7 @@ function M.on_click(event)
     editor.save_in_place(player)
     M.refresh_bar(player)
   elseif action == "save_return" then
-    editor.leave(player, { save = true, deliver = true })
+    editor.leave(player, { save = true })
   elseif action == "toggle_research" then
     editor.toggle_research(player)
   elseif action == "new_tier" then
