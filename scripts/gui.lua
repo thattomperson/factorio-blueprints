@@ -1,7 +1,8 @@
 -- GUIs:
 --   * Designs window (screen): searchable design list + details (tier picker, camera preview, stats, actions)
 --   * Copies window (screen): placed copies of one design, tabbed by tier, with filters, selection and bulk actions
---   * Editing bar (top): while on the designer: tier switcher, New tier, Delete tier, Save, Save & return
+--   * Editing bar (top): while on the designer: tier switcher, New tier, test run + test fixtures, Delete tier,
+--     Save, Save & return
 --   * Confirmation dialogs (screen): delete tier, delete design
 --
 -- Per-player GUI state lives in storage.ui[player_index]:
@@ -14,6 +15,7 @@ local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local surf = require("scripts.surface")
+local testing = require("scripts.testing")
 
 local M = {}
 
@@ -583,6 +585,18 @@ function M.refresh_bar(player)
   row.add({ type = "label", caption = saved(cell) and { "bpd.version", cell.version } or { "bpd.not-saved" } })
   row.add({ type = "line", direction = "vertical" })
 
+  -- Testing: run/pause the cell, empty it, and place test sources, sinks and power.
+  local running = cell and cell.running == true
+  row.add({ type = "sprite-button", style = "tool_button", sprite = running and "utility/pause" or "utility/play",
+    toggled = running, tooltip = { running and "bpd.test-pause-tooltip" or "bpd.test-run-tooltip" }, tags = { bpd = "test_run" } })
+  row.add({ type = "sprite-button", style = "tool_button", sprite = "utility/reset", tooltip = { "bpd.test-clear-tooltip" },
+    tags = { bpd = "test_clear" } })
+  for _, name in ipairs(testing.TOOLS) do
+    row.add({ type = "sprite-button", style = "tool_button", sprite = "item/" .. name,
+      tooltip = { "bpd.tool-tooltip-" .. name }, tags = { bpd = "test_tool", tool = name } })
+  end
+  row.add({ type = "line", direction = "vertical" })
+
   local del = row.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
     tooltip = { "bpd.delete-tier-tooltip" }, tags = { bpd = "delete_tier" } })
   if max <= 1 then
@@ -809,6 +823,13 @@ function M.on_click(event)
     editor.leave(player, { save = true, deliver = true })
   elseif action == "new_tier" then
     editor.new_tier(player)
+  elseif action == "test_run" then
+    editor.toggle_test(player)
+    M.refresh_bar(player)
+  elseif action == "test_clear" then
+    editor.clear_test_items(player)
+  elseif action == "test_tool" then
+    if editor.is_editing(player) then testing.give_tool(player, tags.tool) end
   elseif action == "delete_tier" then
     M.confirm_delete_tier(player)
   elseif action == "delete_tier_confirm" then

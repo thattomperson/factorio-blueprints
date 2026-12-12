@@ -21,6 +21,7 @@
 
 local surf = require("scripts.surface")
 local deepcopy = require("scripts.copy")
+local testing = require("scripts.testing")
 
 local M = {}
 
@@ -85,6 +86,7 @@ function M.new_tier(design, from_tier, force)
     create_build_effect_smoke = false,
   })
   surf.prepare_cell(cell, design, force)            -- re-find the cloned marker and radar
+  testing.apply(design, tier)                       -- the copy starts stopped, even if the source was running
   return tier
 end
 
@@ -260,6 +262,7 @@ function M.settle(design, tier)
   for _, proxy in pairs(surface.find_entities_filtered({ area = area, type = "deconstructible-tile-proxy" })) do
     if proxy.valid then M.remove_tile_at(proxy) end
   end
+  testing.sweep(surface, area)   -- every test loader has its chest, and no chest outlives its loader
 end
 
 -- Turn a ghost on the designer surface into a real (inert) entity, filling module requests.
@@ -268,6 +271,15 @@ function M.instant_revive(ghost)
     -- Only the mod places markers on the designer surface.
     ghost.destroy()
     return nil
+  end
+  local running = testing.is_running(ghost.position)
+  local fixture = testing.restore(ghost)   -- a display panel standing in for a test fixture
+  if fixture ~= nil then
+    if fixture then
+      fixture.disabled_by_script = not running
+      if fixture.name == testing.LOADER then testing.sync_loader(fixture) end
+    end
+    return fixture or nil
   end
   local _, entity, proxy = ghost.silent_revive({ raise_revive = false })
   if proxy and proxy.valid then
@@ -279,7 +291,8 @@ function M.instant_revive(ghost)
     proxy.destroy()
   end
   if entity and entity.valid then
-    entity.disabled_by_script = true
+    entity.disabled_by_script = not running
+    if entity.name == testing.LOADER then testing.sync_loader(entity) end
   end
   return entity
 end
@@ -414,6 +427,7 @@ function M.save(design, tier, force)
   if not stack.is_blueprint_setup() then
     return nil
   end
+  testing.strip_blueprint(stack)   -- test loaders/chests become display panels, test power is dropped
 
   local entities = stack.get_blueprint_entities() or {}
   local marker_index

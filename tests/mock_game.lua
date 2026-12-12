@@ -4,9 +4,10 @@ serpent = { line = function(t) local function s(v) if type(v)=="table" then loca
 table.deepcopy = nil -- not available in the real runtime stage
 prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["refined-concrete"]={items_to_place_this={{name="refined-concrete"}}}, ["stone-path"]={items_to_place_this={{name="stone-brick"}}}, ["lab-dark-1"]={}, ["lab-dark-2"]={}, grass={} }, entity = setmetatable({}, {__index=function(_,n) return {tile_width=2,tile_height=2,fast_replaceable_group=(n:find('furnace') and 'furnace' or nil)} end}) }
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
-defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1} }
+defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1}, direction={north=0, east=4, south=8, west=12} }
+prototypes.item = { ["iron-plate"]={stack_size=100}, ["copper-plate"]={stack_size=100}, coal={stack_size=50} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function() end,
-  on_event=function(e,f) handlers[e]=f end }
+  on_event=function(e,f) if type(e)=="table" then for _,x in ipairs(e) do handlers[x]=f end else handlers[e]=f end end }
 storage = {}
 local surfaces, entities = {}, {}
 local function in_area(p, a) if not a then return true end
@@ -14,12 +15,23 @@ local function in_area(p, a) if not a then return true end
   local x1, y1 = lt.x or lt[1], lt.y or lt[2]; local x2, y2 = rb.x or rb[1], rb.y or rb[2]
   return p.x>=x1 and p.x<=x2 and p.y>=y1 and p.y<=y2 end
 local uid=0
-local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.direction or 0, valid=true, name=p.name, type=p.type or p.name, position=p.position, force=p.force, surface=p.surface, ghost_name=p.inner_name }
-  e.destroy=function() e.valid=false end
+local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.direction or 0, valid=true, name=p.name, type=p.type or p.name, position=p.position, force=p.force, surface=p.surface, ghost_name=p.inner_name, tags=p.tags }
+  if p.name=="bpd-test-loader" then e.type="loader-1x1" e.loader_type=p.type or "input" e.filters={} e.filter_slot_count=2
+    e.get_filter=function(i) return e.filters[i] end
+    e.set_filter=function(i,f) e.filters[i]=f end
+    -- loader_container: the infinity chest on the side items flow from/to (what testing.lua assumes)
+    setmetatable(e, nil) end
+  if p.name=="bpd-test-loader-chest" or p.name=="bpd-test-chest" then e.type="infinity-container" e.infinity_container_filters={} e.remove_unfiltered_items=false end
+  e.destroy=function() rawset(e,'valid',false) end
   e.silent_revive=function() e.valid=false
     if e.type=="tile-ghost" then e.surface.set_tiles({{name=e.ghost_name, position={x=math.floor(e.position.x), y=math.floor(e.position.y)}}}) return {}, nil, nil end
-    local r=new_entity{name=e.ghost_name, position=e.position, surface=e.surface, force={name="player"}} entities[#entities+1]=r return {}, r, nil end
-  setmetatable(e, {__newindex=function(t,k,v) if k=='minable' then error('LuaEntity::minable is read only.') end rawset(t,k,v) end})
+    local r=new_entity{name=e.ghost_name, position=e.position, surface=e.surface, force={name="player"}, direction=e.direction} entities[#entities+1]=r return {}, r, nil end
+  local mt = {__newindex=function(t,k,v) if k=='minable' then error('LuaEntity::minable is read only.') end rawset(t,k,v) end}
+  if e.type=="loader-1x1" then mt.__index=function(t,k) if k=="loader_container" then
+      local v = ({[0]={0,-1},[4]={1,0},[8]={0,1},[12]={-1,0}})[t.direction] local sgn = t.loader_type=="output" and -1 or 1
+      local pos = {x=t.position.x+sgn*v[1], y=t.position.y+sgn*v[2]}
+      return t.surface.find_entity("bpd-test-loader-chest", pos) end end end
+  setmetatable(e, mt)
   e.order_upgrade=function(p) rawset(e,'upgrade_target',p.target.name) orders.upgrade[#orders.upgrade+1]={e=e,target=p.target.name} end
   e.order_deconstruction=function() rawset(e,'decon',true) orders.decon[#orders.decon+1]=e end
   e.to_be_upgraded=function() return e.upgrade_target~=nil end
@@ -29,7 +41,9 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
   return e end
 local function new_surface(name) local s = {name=name, valid=true}
   s.request_to_generate_chunks=function() end; s.force_generate_chunk_requests=function() end
-  s.create_entity=function(p) p.surface=s local e=new_entity(p) entities[#entities+1]=e return e end
+  s.create_entity=function(p) p.surface=s
+    if p.name and p.name:find("^bpd%-test") then for _,o in ipairs(entities) do if o.valid and o.surface==s and o.position.x==p.position.x and o.position.y==p.position.y and o.type~="entity-ghost" and o.name~="bpd-marker" then return nil end end end
+    local e=new_entity(p) entities[#entities+1]=e return e end
   s.find_entity=function(n,p) for _,e in ipairs(entities) do if e.valid and e.surface==s and e.name==n and e.position.x==p.x and e.position.y==p.y then return e end end end
   s.clone_area=function(p) local dx=p.destination_area.left_top.x-p.source_area.left_top.x local dy=p.destination_area.left_top.y-p.source_area.left_top.y
     for _,e in ipairs(entities) do if e.valid and e.surface==s and e.position.x>=p.destination_area.left_top.x and e.position.x<=p.destination_area.right_bottom.x and e.position.y>=p.destination_area.left_top.y and e.position.y<=p.destination_area.right_bottom.y then e.valid=false end end
@@ -79,7 +93,11 @@ function blueprint_stack()
   st.get_blueprint_tiles=function() return st.tiles end
   st.set_blueprint_tiles=function(t) st.tiles=t end
   st.is_blueprint_setup=function() return st.ents ~= nil end
-  st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and e.name~="bpd-editor-radar" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then r[#r+1]={entity_number=#r+1,name=e.name,position=e.position} end end local tl={} for k,n in pairs(p.surface.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
+  st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
+      local b={entity_number=#r+1,name=e.name,position=e.position, wires=e.bp_wires}
+      if e.type=="loader-1x1" or e.name=="loader" then b.type=e.loader_type b.direction=(e.direction~=0) and e.direction or nil b.filters={} for i,f in pairs(e.filters or {}) do b.filters[#b.filters+1]={index=i,name=f.name,quality=f.quality} end end
+      if e.name=="bpd-test-chest" then b.infinity_settings={filters=e.infinity_container_filters, remove_unfiltered_items=e.remove_unfiltered_items} end
+      r[#r+1]=b end end local tl={} for k,n in pairs(p.surface.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
     if #(prototypes.tile[n].items_to_place_this or {})>0 and x>=a.left_top.x and x<a.right_bottom.x and y>=a.left_top.y and y<a.right_bottom.y then tl[#tl+1]={name=n, position={x=x,y=y}} end end
     if #tl>0 then st.tiles=tl end if #r>0 then st.ents=r end end
   st.get_blueprint_entities=function() return st.ents end
@@ -88,7 +106,7 @@ function blueprint_stack()
   st.export_stack=function() return "EXPORT:"..serpent.line(st.ents) end
   st.import_stack=function(s) st.valid_for_read=true st.is_blueprint=true st.imported=s return 0 end
   st.build_blueprint=function(p) if p.surface.name~='bpd-designer' then orders.built[#orders.built+1]={name=st.ents[1].name,pos=p.position,dir=st.ents[1].direction,mode=p.build_mode} return {} end for _,t in ipairs(st.tiles or {}) do p.surface.create_entity{name="tile-ghost", type="tile-ghost", inner_name=t.name, position={x=p.position.x+t.position.x+0.5,y=p.position.y+t.position.y+0.5}} end
-    local g={} for _,e in ipairs(st.ents or {}) do g[#g+1]=p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=e.name, position={x=p.position.x+e.position.x,y=p.position.y+e.position.y}} end return g end
+    local g={} for _,e in ipairs(st.ents or {}) do g[#g+1]=p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=e.name, tags=e.tags, direction=e.direction, position={x=p.position.x+e.position.x,y=p.position.y+e.position.y}} end return g end
   return st end
 game = { surfaces = surfaces, tick=0 }
 game.create_surface=function(n) local s=new_surface(n) s.index=2 surfaces[n]=s surfaces[2]=s return s end
@@ -544,5 +562,145 @@ do
   local cf = INST.apply(ri, nil, 3, "exact")
   check(cf.cancelled>=1 and not at("electric-furnace",2).to_be_upgraded(), "force match to T3 cancels the queued downgrade first")
   scratch.build_blueprint = real_build
+end
+
+-- ===== test sources and sinks =====
+do
+  local TS = require("scripts.testing")
+  local designer = surfaces["bpd-designer"]
+  if storage.editing[1] then handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}}) end
+  player.cursor_stack.clear()
+  handlers.on_gui_click({player_index=1, element={tags={bpd="new"}}})
+  local td = DS.get(storage.editing[1].design_id)
+  local c = DSU.center(td.id, 1)
+  local function at(name, x, y) return designer.find_entity(name, {x=c.x+x, y=c.y+y}) end
+  local function built(p) p.position={x=c.x+p.position.x, y=c.y+p.position.y} local e=designer.create_entity(p) handlers.on_built_entity({entity=e, player_index=1}) return e end
+
+  -- the editing bar hands out the fixtures as cursor ghosts
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_tool", tool="bpd-test-loader"}}})
+  check(player.cursor_ghost=="bpd-test-loader", "test loader button puts a test loader ghost in the cursor")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_tool", tool="bpd-test-loader-chest"}}})
+  check(player.cursor_ghost=="bpd-test-loader", "the hidden supply chest is not handed out")
+
+  -- a source: output loader facing north, iron on the left lane, copper on the right
+  local src = designer.create_entity{name="bpd-test-loader", type="output", direction=0, position={x=c.x+2.5, y=c.y-4.5}}
+  src.set_filter(1, {name="iron-plate"}) src.set_filter(2, {name="copper-plate"})
+  handlers.on_built_entity({entity=src, player_index=1})
+  local sup = at("bpd-test-loader-chest", 2.5, -3.5)
+  check(sup and src.loader_container==sup, "source loader gets a supply chest behind it")
+  check(#sup.infinity_container_filters==2 and sup.infinity_container_filters[1].name=="iron-plate" and sup.infinity_container_filters[1].count==100, "supply chest holds a stack of each lane's item")
+  check(sup.remove_unfiltered_items==true, "supply chest deletes anything else")
+  check(src.disabled_by_script==true, "fixtures start stopped like the rest of the design")
+  -- a sink: input loader facing east (belt flows into it) with no filter
+  local sink = built{name="bpd-test-loader", type="input", direction=4, position={x=6.5, y=0.5}}
+  check(at("bpd-test-loader-chest", 7.5, 0.5) and sink.loader_container~=nil, "sink loader gets its chest in front")
+  -- a real loader that belongs to the design, a test chest and test power
+  local real = built{name="loader", position={x=-3.5, y=0.5}}
+  local tchest = built{name="bpd-test-chest", position={x=-6.5, y=2.5}}
+  tchest.infinity_container_filters = {{name="coal", count=50, mode="at-least", index=1}}
+  local power = built{name="bpd-test-power", position={x=-8, y=-8}}
+  local belt = built{name="transport-belt", position={x=2.5, y=-5.5}}
+  check(real.disabled_by_script==true and belt.disabled_by_script==true, "design entities stay disabled")
+
+  -- run / stop
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+  check(td.tiers[1].running==true, "run test switches the cell on")
+  check(not belt.disabled_by_script and not src.disabled_by_script and not real.disabled_by_script and not power.disabled_by_script, "everything in the cell runs")
+  check(td.tiers[1].marker.disabled_by_script==nil, "the marker is left alone")
+  local late = built{name="inserter", position={x=0.5, y=3.5}}
+  check(late.disabled_by_script==false, "something built during a test run runs too")
+  local lg = designer.create_entity{name="entity-ghost", type="entity-ghost", inner_name="inserter", position={x=c.x+1.5, y=c.y+3.5}}
+  handlers.on_built_entity({entity=lg, player_index=1})
+  check(entities[#entities].name=="inserter" and entities[#entities].disabled_by_script==false, "a revived ghost runs during a test run")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+  check(td.tiers[1].running==nil and belt.disabled_by_script==true and src.disabled_by_script==true, "stopping disables everything again")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+
+  -- saving: fixtures become display panels, the design's own loader stays
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
+  check(td.tiers[1].running==true, "saving in place keeps the test running")
+  local ents = storage.scratch[1].ents
+  local names, panels = {}, {}
+  for i,e in ipairs(ents) do names[e.name]=(names[e.name] or 0)+1 check(e.entity_number==i, "entity numbers stay contiguous ("..e.name..")")
+    if e.name=="display-panel" then panels[#panels+1]=e end end
+  check(not names["bpd-test-loader"] and not names["bpd-test-chest"] and not names["bpd-test-power"] and not names["bpd-test-loader-chest"], "no test fixture in the saved blueprint")
+  check(names["loader"]==1, "the design's own loader is kept")
+  check(#panels==3, "one display panel per test loader and test chest ("..#panels..")")
+  local function panel_text(text) for _,p in ipairs(panels) do if p.text==text then return p end end end
+  local sp = panel_text("Input: left [item=iron-plate], right [item=copper-plate]")
+  check(sp and sp.icon.name=="iron-plate" and sp.always_show, "source panel says what goes on each lane")
+  check(sp.tags.bpd_test.kind=="loader" and sp.tags.bpd_test.type=="output", "source panel remembers the loader")
+  check(panel_text("Output") ~= nil, "sink panel marks the output")
+  check(panel_text("Input: [item=coal]") ~= nil, "test chest panel lists what it supplies")
+  local snapnames = {} for _,e in ipairs(td.tiers[1].snapshot) do snapnames[e.name]=true end
+  check(snapnames["display-panel"] and not snapnames["bpd-test-loader"], "snapshot (copy updates, tier diffs) sees the panels, not the fixtures")
+  local v = td.tiers[1].version
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
+  check(td.tiers[1].version==v, "saving again with nothing changed keeps the version")
+
+  -- same lane item on both sides reads as one
+  check(TS.lane_text("Input", {name="coal"}, {name="coal"})=="Input: [item=coal]", "both lanes the same item")
+  check(TS.lane_text("Input", nil, {name="coal", quality="rare"})=="Input: right [item=coal,quality=rare]", "single lane with quality")
+  check(TS.lane_text("Input", nil, nil)=="Input: (not set)", "unset source")
+
+  -- wires touching a fixture are dropped, other wires are renumbered
+  local st, ch = TS.strip({
+    {entity_number=1, name="bpd-test-power", position={x=0,y=0}, wires={{1,5,3,5}}},
+    {entity_number=2, name="small-electric-pole", position={x=2,y=0}, wires={{2,5,3,5}}},
+    {entity_number=3, name="small-electric-pole", position={x=4,y=0}, wires={{1,5,3,5},{2,5,3,5}}},
+  })
+  check(ch and #st==2 and st[1].entity_number==1 and st[2].entity_number==2, "power dropped, poles renumbered")
+  check(#st[1].wires==1 and st[1].wires[1][1]==1 and st[1].wires[1][3]==2 and #st[2].wires==1, "pole-to-pole wire kept, wire to the power removed")
+  local plain = {{entity_number=1, name="loader", position={x=0,y=0}}}
+  local same_list, ch2 = TS.strip(plain)
+  check(same_list==plain and not ch2, "a design without fixtures is untouched")
+
+  -- turning the source round moves its chest, and a removed loader's chest goes with it
+  src.loader_type = "input"
+  handlers.on_player_rotated_entity({entity=src, player_index=1})
+  check(at("bpd-test-loader-chest", 2.5, -5.5)==nil and at("bpd-test-loader-chest", 2.5, -3.5)~=nil, "belt in front is occupied, so the chest stays put (no room)")
+  belt.destroy()
+  handlers.on_player_rotated_entity({entity=src, player_index=1})
+  check(at("bpd-test-loader-chest", 2.5, -5.5)~=nil and src.loader_container~=nil, "with room in front, an input loader's chest moves there")
+  handlers.nth_tick({tick=60})
+  check(at("bpd-test-loader-chest", 2.5, -3.5)==nil, "the old chest is cleaned up")
+  sink.destroy()
+  handlers.nth_tick({tick=90})
+  check(at("bpd-test-loader-chest", 7.5, 0.5)==nil, "a removed loader's chest is removed")
+
+  -- leaving stops the test run
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
+  check(td.tiers[1].running==nil and real.disabled_by_script==true, "leaving the designer stops the test")
+
+  -- importing the saved blueprint elsewhere turns the panels back into fixtures
+  local saved_ents = {}
+  for _,e in ipairs(ents) do saved_ents[#saved_ents+1]=e end
+  local cb=player.cursor_stack cb.set_stack("blueprint") cb.label="Copy"
+  local rel = {} for _,e in ipairs(saved_ents) do if e.name~="bpd-marker" then
+    rel[#rel+1]={entity_number=#rel+1, name=e.name, position={x=e.position.x-c.x, y=e.position.y-c.y}, tags=e.tags, text=e.text} end end
+  cb.ents = rel
+  handlers["bpd-toggle"]({player_index=1})
+  local nd = DS.get(storage.editing[1].design_id)
+  check(nd.id ~= td.id, "imported as a new design")
+  local nc = DSU.center(nd.id, 1)
+  local back = designer.find_entity("bpd-test-loader", {x=nc.x+2.5, y=nc.y-4.5})
+  check(back and back.loader_type=="output" and back.filters[1].name=="iron-plate" and back.filters[2].name=="copper-plate", "source loader restored with its lane filters")
+  check(designer.find_entity("bpd-test-loader-chest", {x=nc.x+2.5, y=nc.y-3.5}) ~= nil, "restored loader gets its supply chest")
+  local rc = designer.find_entity("bpd-test-chest", {x=nc.x-6.5, y=nc.y+2.5})
+  check(rc and rc.infinity_container_filters[1].name=="coal", "test chest restored with its filter")
+  check(designer.find_entity("loader", {x=nc.x-3.5, y=nc.y+0.5}) ~= nil, "the design's own loader is a loader again")
+  check(#designer.find_entities_filtered{name="display-panel", area=DSU.area(nd.id,1)}==0, "no stand-in panels left on the designer")
+
+  -- a hand-made blueprint on the designer is stripped too
+  local hb = blueprint_stack() hb.set_stack("blueprint")
+  hb.ents = {{entity_number=1, name="bpd-test-loader", position={x=0.5,y=0.5}, type="output", filters={{index=1,name="coal"}}}, {entity_number=2, name="inserter", position={x=1.5,y=0.5}}}
+  handlers.on_player_setup_blueprint({player_index=1, stack=hb, mapping={get=function() return {[1]=back} end}})
+  check(hb.ents[1].name=="display-panel" and hb.ents[1].text=="Input: left [item=coal]" and hb.ents[2].name=="inserter", "hand-made designer blueprint gets the panel")
+
+  -- fixtures can't be placed in the world
+  local wg = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-test-loader", position={x=50.5,y=50.5}}
+  handlers.on_built_entity({entity=wg, player_index=1})
+  check(not wg.valid, "a test loader ghost outside the designer is removed")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 end
 print("all passed")

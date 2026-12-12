@@ -6,6 +6,7 @@
 local surf = require("scripts.surface")
 local designs = require("scripts.designs")
 local instances = require("scripts.instances")
+local testing = require("scripts.testing")
 
 local M = {}
 
@@ -25,6 +26,17 @@ local function on_designer(player)
   return player.controller_type == defines.controllers.remote and player.surface.name == surf.NAME
 end
 
+-- Stop a cell's test run once nobody is editing it any more.
+local function release(design_id, tier)
+  for _, other in pairs(storage.editing) do
+    if other.design_id == design_id and other.tier == tier then return end
+  end
+  local design = designs.get(design_id)
+  if design and design.tiers[tier] and design.tiers[tier].running then
+    testing.set_running(design, tier, false)
+  end
+end
+
 function M.enter(player, design, tier)
   tier = tier or 1
   local current = storage.editing[player.index]
@@ -33,6 +45,7 @@ function M.enter(player, design, tier)
     local cur_design = designs.get(current.design_id)
     if cur_design then designs.save(cur_design, current.tier, player.force) end
     storage.editing[player.index] = nil
+    release(current.design_id, current.tier)
   end
   designs.ensure_tier(design, tier, player.force)
 
@@ -66,6 +79,7 @@ function M.leave(player, opts)
   if design and opts.save then
     saved, changed = designs.save(design, ed.tier, player.force)
   end
+  release(ed.design_id, ed.tier)
 
   if opts.exit ~= false and player.controller_type == defines.controllers.remote then
     storage.transitioning[player.index] = true
@@ -125,6 +139,24 @@ function M.delete_tier(player)
   player.print({ "bpd.tier-deleted", design.name, tier, unlinked })
 end
 
+-- Switch the test run of the cell being edited on or off.
+function M.toggle_test(player)
+  local ed = storage.editing[player.index]
+  local design = ed and designs.get(ed.design_id)
+  local cell = design and design.tiers[ed.tier]
+  if not cell then return end
+  designs.settle(design, ed.tier)
+  testing.set_running(design, ed.tier, not cell.running)
+end
+
+-- Empty the cell being edited of test items.
+function M.clear_test_items(player)
+  local ed = storage.editing[player.index]
+  local design = ed and designs.get(ed.design_id)
+  if not (design and design.tiers[ed.tier]) then return end
+  testing.clear_items(design, ed.tier)
+end
+
 -- Save without leaving.
 function M.save_in_place(player)
   local ed = storage.editing[player.index]
@@ -168,9 +200,23 @@ function M.on_built(event)
     return
   end
   if entity.type == "entity-ghost" or entity.type == "tile-ghost" then
-    designs.instant_revive(entity)
+    entity = designs.instant_revive(entity)
   elseif entity.name ~= designs.MARKER then
-    entity.disabled_by_script = true
+    entity.disabled_by_script = not testing.is_running(entity.position)
+  end
+  if entity and entity.valid and entity.name == testing.LOADER and not testing.sync_loader(entity) then
+    local player = event.player_index and game.get_player(event.player_index)
+    if player then
+      player.create_local_flying_text({ text = { "bpd.test-loader-blocked" }, position = entity.position, surface = entity.surface })
+    end
+  end
+end
+
+-- A test loader was turned around or re-configured: move or refill its chest at once.
+function M.on_loader_changed(event)
+  local entity = event.entity or event.destination
+  if entity and entity.valid and entity.name == testing.LOADER and is_designer(entity) then
+    testing.sync_loader(entity)
   end
 end
 
@@ -220,7 +266,7 @@ function M.on_marked_for_upgrade(event)
   }
   local new = surface.create_entity(params)
   if new and new.valid then
-    new.disabled_by_script = true
+    new.disabled_by_script = not testing.is_running(new.position)
   else
     entity.cancel_upgrade(force)
   end

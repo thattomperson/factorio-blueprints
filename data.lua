@@ -86,3 +86,86 @@ data:extend({
   { type = "sprite", name = "bpd-arrow-up", filename = "__blueprint-designer__/graphics/arrow-up.png", size = 32, flags = { "gui-icon" } },
   { type = "sprite", name = "bpd-arrow-down", filename = "__blueprint-designer__/graphics/arrow-down.png", size = 32, flags = { "gui-icon" } },
 })
+
+-- Test fixtures: sources, sinks and power for trying a design out with real items on the designer.
+-- They are the mod's own prototypes, so a loader or chest that is part of a design is never mistaken for one.
+-- Saved blueprints never contain them: each test loader or test chest becomes a display panel saying what it
+-- fed in or took out (scripts/testing.lua), and test power is dropped.
+local TINT = { 1, 0.6, 1, 1 }
+
+local function test_item(name, icon, order)
+  return {
+    type = "item",
+    name = name,
+    icons = { { icon = icon, icon_size = 64, tint = TINT } },
+    hidden = true,
+    subgroup = "other",
+    order = "z[bpd-test]-" .. order,
+    place_result = name,
+    stack_size = 50,
+  }
+end
+
+-- Test loader: a 1x1 loader with one filter per lane. The mod keeps a hidden infinity chest behind it that
+-- holds whatever its lane filters name (output = source) or deletes whatever it takes in (input = sink).
+local fastest = 0
+for _, belt in pairs(data.raw["transport-belt"]) do
+  if belt.speed and belt.speed > fastest then fastest = belt.speed end
+end
+local loader = table.deepcopy(data.raw["loader-1x1"]["loader-1x1"])
+loader.name = "bpd-test-loader"
+loader.icon = nil
+loader.icons = { { icon = "__base__/graphics/icons/loader.png", icon_size = 64, tint = TINT } }
+loader.flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" }
+loader.hidden = true
+loader.minable = { mining_time = 0.1 }
+loader.placeable_by = { item = "bpd-test-loader", count = 1 }
+loader.filter_count = 2
+loader.per_lane_filters = true
+loader.speed = fastest > 0 and fastest or loader.speed
+loader.fast_replaceable_group = nil
+loader.next_upgrade = nil
+
+local loader_chest = table.deepcopy(data.raw["infinity-container"]["infinity-chest"])
+loader_chest.name = "bpd-test-loader-chest"
+loader_chest.flags = { "placeable-neutral", "player-creation", "not-blueprintable", "not-deconstructable",
+  "not-on-map", "not-upgradable" }
+loader_chest.allow_copy_paste = false
+loader_chest.hidden = true
+loader_chest.minable = nil
+loader_chest.placeable_by = nil
+loader_chest.selectable_in_game = false
+loader_chest.gui_mode = "none"
+loader_chest.fast_replaceable_group = nil
+loader_chest.next_upgrade = nil
+
+-- Test chest: an infinity chest anyone can configure, for designs fed or emptied by inserters.
+local chest = table.deepcopy(data.raw["infinity-container"]["infinity-chest"])
+chest.name = "bpd-test-chest"
+chest.icon = nil
+chest.icons = { { icon = "__base__/graphics/icons/infinity-chest.png", icon_size = 64, tint = TINT } }
+chest.flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" }
+chest.hidden = true
+chest.minable = { mining_time = 0.1 }
+chest.placeable_by = { item = "bpd-test-chest", count = 1 }
+chest.gui_mode = "all"
+chest.fast_replaceable_group = nil
+chest.next_upgrade = nil
+
+-- Test power: an electric energy interface. Connect it to the design's poles.
+local power = table.deepcopy(data.raw["electric-energy-interface"]["electric-energy-interface"])
+power.name = "bpd-test-power"
+power.flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" }
+power.hidden = true
+power.minable = { mining_time = 0.1 }
+power.placeable_by = { item = "bpd-test-power", count = 1 }
+power.gui_mode = "none"
+power.fast_replaceable_group = nil
+power.next_upgrade = nil
+
+data:extend({
+  loader, loader_chest, chest, power,
+  test_item("bpd-test-loader", "__base__/graphics/icons/loader.png", "a"),
+  test_item("bpd-test-chest", "__base__/graphics/icons/infinity-chest.png", "b"),
+  test_item("bpd-test-power", "__base__/graphics/icons/accumulator.png", "c"),
+})
