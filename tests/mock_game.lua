@@ -5,7 +5,7 @@ table.deepcopy = nil -- not available in the real runtime stage
 prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["refined-concrete"]={items_to_place_this={{name="refined-concrete"}}}, ["stone-path"]={items_to_place_this={{name="stone-brick"}}}, ["lab-dark-1"]={}, ["lab-dark-2"]={}, grass={} }, entity = setmetatable({}, {__index=function(_,n) return {tile_width=2,tile_height=2,fast_replaceable_group=(n:find('furnace') and 'furnace' or nil)} end}) }
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
 defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1} }
-script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config_changed=f end,
+script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config=f end,
   on_event=function(e,f) if type(e)=="table" then for _,n in pairs(e) do handlers[n]=f end else handlers[e]=f end end }
 storage = {}
 local surfaces, entities = {}, {}
@@ -27,21 +27,29 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
   e.to_be_deconstructed=function() return e.decon==true end
   e.cancel_deconstruction=function() rawset(e,'decon',nil) end
   return e end
-local function new_surface(name) local s = {name=name, valid=true}
-  s.request_to_generate_chunks=function() end; s.force_generate_chunk_requests=function() end
+local function new_surface(name) local s = {name=name, valid=true, chunks={}}
+  s.request_to_generate_chunks=function(p, r) r=r or 0 local cx, cy = math.floor((p.x or p[1])/32), math.floor((p.y or p[2])/32)
+    for x=cx-r,cx+r do for y=cy-r,cy+r do s.chunks[x..","..y]={x=x,y=y} end end end
+  s.force_generate_chunk_requests=function() end
+  s.is_chunk_generated=function(c) return s.chunks[(c.x or c[1])..","..(c.y or c[2])]~=nil end
+  s.get_chunks=function() local list={} for _,c in pairs(s.chunks) do list[#list+1]=c end local i=0 return function() i=i+1 return list[i] end end
   s.create_entity=function(p) p.surface=s
     if type(p.force)=="string" then p.force=game.forces[p.force] elseif p.force==nil then
-      -- unspecified: what a player builds there (on the designer that player is on the designer force)
-      p.force=(name=="bpd-designer" and game.forces["bpd-designer-player"]) or game.forces.player end
+      -- unspecified: what a player builds there (on a designer surface that player is on the designer force)
+      p.force=(name:find("^bpd%-cell%-") and game.forces["bpd-designer-player"]) or game.forces.player end
     local e=new_entity(p) entities[#entities+1]=e return e end
   s.find_entity=function(n,p) for _,e in ipairs(entities) do if e.valid and e.surface==s and e.name==n and e.position.x==p.x and e.position.y==p.y then return e end end end
   s.clone_area=function(p) local dx=p.destination_area.left_top.x-p.source_area.left_top.x local dy=p.destination_area.left_top.y-p.source_area.left_top.y
-    for _,e in ipairs(entities) do if e.valid and e.surface==s and e.position.x>=p.destination_area.left_top.x and e.position.x<=p.destination_area.right_bottom.x and e.position.y>=p.destination_area.left_top.y and e.position.y<=p.destination_area.right_bottom.y then e.valid=false end end
+    local d = p.destination_surface or s if type(d)=="string" then d=surfaces[d] end
+    s.clones=(s.clones or 0)+1
+    for _,e in ipairs(entities) do if e.valid and e.surface==d and e.position.x>=p.destination_area.left_top.x and e.position.x<=p.destination_area.right_bottom.x and e.position.y>=p.destination_area.left_top.y and e.position.y<=p.destination_area.right_bottom.y then e.valid=false end end
     local snap={} for _,e in ipairs(entities) do snap[#snap+1]=e end
-    for _,e in ipairs(snap) do if e.valid and e.surface==s and e.position.x>=p.source_area.left_top.x and e.position.x<=p.source_area.right_bottom.x and e.position.y>=p.source_area.left_top.y and e.position.y<=p.source_area.right_bottom.y then s.create_entity{name=e.name,type=e.type,position={x=e.position.x+dx,y=e.position.y+dy}} end end end
+    for _,e in ipairs(snap) do if e.valid and e.surface==s and e.position.x>=p.source_area.left_top.x and e.position.x<=p.source_area.right_bottom.x and e.position.y>=p.source_area.left_top.y and e.position.y<=p.source_area.right_bottom.y then d.create_entity{name=e.name,type=e.type,position={x=e.position.x+dx,y=e.position.y+dy}} end end
+    local a=p.source_area for k,n in pairs(s.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
+      if x>=a.left_top.x and x<a.right_bottom.x and y>=a.left_top.y and y<a.right_bottom.y then d.tiles[(x+dx)..","..(y+dy)]=n end end end
   s.tiles, s.hidden, s.decon = {}, {}, {}
   local function key(x,y) return math.floor(x)..","..math.floor(y) end
-  local function base(x,y) return (name=="nauvis") and "grass" or (((math.floor(x)+math.floor(y))%2==0) and "lab-dark-1" or "lab-dark-2") end
+  local function base(x,y) return (s.name=="nauvis") and "grass" or (((math.floor(x)+math.floor(y))%2==0) and "lab-dark-1" or "lab-dark-2") end
   s.tile_name=function(x,y) return s.tiles[key(x,y)] or base(x,y) end
   s.set_tiles=function(t) s.tiles_set=(s.tiles_set or 0)+#t
     for _,v in ipairs(t) do local p=v.position local x,y=p.x or p[1], p.y or p[2] local k=key(x,y)
@@ -91,7 +99,7 @@ function blueprint_stack()
   st.set_blueprint_entity_tags=function(i,t) st.ents[i].tags=t end
   st.export_stack=function() return "EXPORT:"..serpent.line(st.ents) end
   st.import_stack=function(s) st.valid_for_read=true st.is_blueprint=true st.imported=s return 0 end
-  st.build_blueprint=function(p) if p.surface.name~='bpd-designer' then orders.built[#orders.built+1]={name=st.ents[1].name,pos=p.position,dir=st.ents[1].direction,mode=p.build_mode} return {} end for _,t in ipairs(st.tiles or {}) do p.surface.create_entity{name="tile-ghost", type="tile-ghost", inner_name=t.name, force=p.force, position={x=p.position.x+t.position.x+0.5,y=p.position.y+t.position.y+0.5}} end
+  st.build_blueprint=function(p) if not p.surface.name:find('^bpd%-') then orders.built[#orders.built+1]={name=st.ents[1].name,pos=p.position,dir=st.ents[1].direction,mode=p.build_mode} return {} end for _,t in ipairs(st.tiles or {}) do p.surface.create_entity{name="tile-ghost", type="tile-ghost", inner_name=t.name, force=p.force, position={x=p.position.x+t.position.x+0.5,y=p.position.y+t.position.y+0.5}} end
     local g={} for _,e in ipairs(st.ents or {}) do g[#g+1]=p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=e.name, force=p.force, position={x=p.position.x+e.position.x,y=p.position.y+e.position.y}} end return g end
   return st end
 game = { surfaces = surfaces, tick=0 }
@@ -118,17 +126,20 @@ end
 new_force("player", true); new_force("neutral", false); new_force("enemy", false)
 game.forces.player.character_inventory_slots_bonus = 10
 game.create_force=function(n) return new_force(n, false) end
-game.create_surface=function(n) local s=new_surface(n) s.index=2 surfaces[n]=s surfaces[2]=s return s end
+local next_surface_index=2
+game.create_surface=function(n) assert(not surfaces[n], "surface name taken: "..n) local s=new_surface(n) s.index=next_surface_index next_surface_index=next_surface_index+1 surfaces[n]=s surfaces[s.index]=s return s end
+game.delete_surface=function(s) if type(s)=="string" then s=surfaces[s] end s.valid=false surfaces[s.name]=nil surfaces[s.index]=nil
+  for _,e in ipairs(entities) do if e.surface==s then e.valid=false end end return true end
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 gui_added={}
 local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, caption=p.caption, toggled=p.toggled, style={}, children={}, valid=true} gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
-local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, cursor_stack=blueprint_stack(), printed={},
+local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
 player.clear_cursor=function() player.cursor_stack.clear() return true end
-player.set_controller=function(p) player.controller_type=p.type player.surface=p.surface end
-player.exit_remote_view=function() player.controller_type=1 player.surface=nauvis handlers.on_player_controller_changed({player_index=1}) end
+player.set_controller=function(p) assert(p.surface and p.surface.valid ~= false, "set_controller to a missing surface") player.controller_type=p.type player.surface=p.surface player.position=p.position or {x=0,y=0} end
+player.exit_remote_view=function() player.controller_type=1 player.surface=nauvis player.position={x=0,y=0} handlers.on_player_controller_changed({player_index=1}) end
 player.create_local_flying_text=function() end
 game.get_player=function() return player end
 game.players={player}
@@ -137,6 +148,8 @@ package.path = arg[1].."/?.lua;"..package.path
 require("control")
 handlers.init()
 local function check(c,m) if not c then error("FAIL: "..m) end print("ok  "..m) end
+-- the designer surface of a design's tier
+local function cs(d,t) local cell=storage.designs[d] and storage.designs[d].tiers[t] return cell and surfaces[cell.surface_index] end
 -- 1. hotkey with empty cursor opens window
 handlers["bpd-toggle"]({player_index=1})
 check(player.gui.screen.bpd_window ~= nil, "empty cursor opens designs window")
@@ -145,15 +158,18 @@ player.gui.screen.bpd_window.destroy()
 local c=player.cursor_stack; c.set_stack("blueprint"); c.label="Smelter"; c.ents={{entity_number=1,name="stone-furnace",position={x=0,y=0}},{entity_number=2,name="inserter",position={x=1,y=0}}}
 handlers["bpd-toggle"]({player_index=1})
 check(storage.editing[1] and storage.editing[1].design_id==1, "held blueprint imported and editing design 1")
-check(player.controller_type==2 and player.surface.name=="bpd-designer", "player is in remote view on designer")
+check(player.controller_type==2 and player.surface==cs(1,1) and player.surface.name:find("^bpd%-cell%-"), "player is in remote view on design 1 T1's own surface")
+check(cs(1,1).localised_name[2]=="Smelter" and cs(1,1).localised_name[3]==1, "the surface shows the design name and tier")
 check(storage.designs[1].name=="Smelter", "design named from blueprint label")
 -- 3. place a ghost inside the cell -> revived
-local g = surfaces["bpd-designer"].create_entity{name="entity-ghost", type="entity-ghost", inner_name="steel-furnace", position={x=5,y=5}}
+local g = cs(1,1).create_entity{name="entity-ghost", type="entity-ghost", inner_name="steel-furnace", position={x=5,y=5}}
 handlers.on_built_entity({entity=g, player_index=1})
 check(not g.valid and entities[#entities].name=="steel-furnace", "ghost on designer revived")
-local far = surfaces["bpd-designer"].create_entity{name="entity-ghost", type="entity-ghost", inner_name="inserter", position={x=120,y=0}}
+local far = cs(1,1).create_entity{name="entity-ghost", type="entity-ghost", inner_name="inserter", position={x=300.5,y=0.5}}
 handlers.on_built_entity({entity=far, player_index=1})
-check(not far.valid, "ghost outside cell rejected")
+local farbuilt = entities[#entities]
+check(not far.valid and farbuilt.name=="inserter" and farbuilt.valid and farbuilt.position.x==300.5, "ghost far outside the old 224x224 area is built too")
+farbuilt.destroy()
 -- 4. save & return via the bar button
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 check(storage.editing[1]==nil and player.controller_type==1, "left designer")
@@ -198,7 +214,7 @@ local wp = T.world(inst.t, inst.marker.position, sf.position)
 local wf = nauvis.create_entity{name="stone-furnace", position=wp}
 -- edit design: replace stone furnace in cell with steel furnace, save -> v2
 handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=1}}})
-for _,e in ipairs(entities) do if e.valid and e.name=="stone-furnace" and e.surface.name=="bpd-designer" then e.valid=false surfaces["bpd-designer"].create_entity{name="steel-furnace", position=e.position, force=player.force} end end
+for _,e in ipairs(entities) do if e.valid and e.name=="stone-furnace" and e.surface==cs(1,1) then e.valid=false cs(1,1).create_entity{name="steel-furnace", position=e.position, force=player.force} end end
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 
 check(d1.tiers[1].version==2 and d1.tiers[1].snapshots[1] ~= nil, "design now v2, v1 snapshot kept")
@@ -211,9 +227,14 @@ check(inst.version==2, "copy now at v2")
 handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=1}}})
 handlers.on_gui_click({player_index=1, element={tags={bpd="new_tier"}}})
 check(storage.editing[1].tier==2 and d1.tiers[2], "new tier 2 created and being edited")
-local n2=0 for _,e in ipairs(entities) do if e.valid and e.surface.name=="bpd-designer" and e.position.x>200 and e.name~="bpd-editor-radar" then n2=n2+1 end end
-check(n2 >= 3, "tier 2 cell cloned from tier 1 ("..n2.." entities)")
-surfaces["bpd-designer"].create_entity{name="lamp", position={x=256+10.5,y=0.5}}
+check(cs(1,2) and cs(1,2)~=cs(1,1) and player.surface==cs(1,2), "tier 2 has its own surface and the editor is on it")
+local n2=0 for _,e in ipairs(entities) do if e.valid and e.surface==cs(1,2) and e.name~="bpd-editor-radar" then n2=n2+1 end end
+check(n2 >= 3, "tier 2 surface cloned from tier 1 ("..n2.." entities)")
+local m12=0 for _,e in ipairs(entities) do if e.valid and e.surface==cs(1,2) and e.name=="bpd-marker" then m12=m12+1 end end
+check(m12==1 and d1.tiers[2].marker.surface==cs(1,2) and d1.tiers[2].marker.position.x==0.5, "tier 2 has exactly one marker, at its origin")
+cs(1,2).create_entity{name="lamp", position={x=10.5,y=0.5}}
+local t1lamps=0 for _,e in ipairs(entities) do if e.valid and e.surface==cs(1,1) and e.name=="lamp" then t1lamps=t1lamps+1 end end
+check(t1lamps==0, "building on tier 2 leaves tier 1's surface alone")
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 handlers.on_gui_click({player_index=1, element={tags={bpd="upgrade", inst=inst.id}}})
 local lampbuilt; for _,b in ipairs(orders.built) do if b.name=="lamp" then lampbuilt=b end end
@@ -241,11 +262,13 @@ handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=1}}})
 handlers.on_gui_click({player_index=1, element={tags={bpd="goto_tier", tier=2}}})
 handlers.on_gui_click({player_index=1, element={tags={bpd="new_tier"}}})
 check(storage.editing[1].tier==3, "T3 created")
-surfaces["bpd-designer"].create_entity{name="small-electric-pole", position={x=512+20.5,y=0.5}}
+check(cs(1,3).localised_name[3]==3, "T3 surface named T3")
+cs(1,3).create_entity{name="small-electric-pole", position={x=20.5,y=0.5}}
 handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
 local t3_tags; for _,e in ipairs(storage.scratch[1].ents) do if e.name=="bpd-marker" then t3_tags=e.tags end end
 check(t3_tags.bpd_tier==3 and t3_tags.bpd_rev==0, "T3 blueprint tagged tier 3, rev 0")
 local t3_version = d1.tiers[3].version
+local old_t2_surface, old_t3_surface = cs(1,2), cs(1,3)
 -- go to T2 (has the tracked copy) and ask to delete
 handlers.on_gui_click({player_index=1, element={tags={bpd="goto_tier", tier=2}}})
 handlers.on_gui_click({player_index=1, element={tags={bpd="delete_tier"}}})
@@ -256,13 +279,15 @@ check(DS.max_tier(d1)==2 and d1.tiers[3]==nil, "design now has 2 tiers")
 check(d1.tiers[2].tier==2 and d1.tiers[2].version==t3_version, "old T3 moved down to T2 with its versions")
 check(storage.instances[inst.id]==nil and not inst.marker.valid, "copy on deleted tier unlinked and its marker removed")
 check(storage.editing[1].tier==1, "editor moved to T1")
-local pole2=false for _,e in ipairs(entities) do if e.valid and e.name=="small-electric-pole" and e.surface.name=="bpd-designer" then
-  if e.position.x>200 and e.position.x<400 then pole2=true end
-  check(e.position.x<400, "no pole left in the old T3 column") end end
-check(pole2, "old T3 contents now in the T2 column")
-local m2=0 for _,e in ipairs(entities) do if e.valid and e.name=="bpd-marker" and e.surface.name=="bpd-designer" then m2=m2+1 end end
+check(not old_t2_surface.valid and surfaces[old_t2_surface.index]==nil, "deleted tier's surface is deleted")
+check(cs(1,2)==old_t3_surface and cs(1,2).localised_name[3]==2, "old T3 keeps its surface, now named T2")
+check(player.surface==cs(1,1), "editor viewing the deleted tier moved onto T1's surface")
+local pole2=false for _,e in ipairs(entities) do if e.valid and e.name=="small-electric-pole" and e.surface.name:find("^bpd%-") then
+  check(e.surface==cs(1,2), "no pole outside the old T3 surface") pole2=true end end
+check(pole2, "old T3 contents are on the T2 surface")
+local m2=0 for _,e in ipairs(entities) do if e.valid and e.name=="bpd-marker" and e.surface.name:find("^bpd%-") and e.surface.valid then m2=m2+1 end end
 check(m2==2, "one marker per remaining cell ("..m2..")")
-check(d1.tiers[2].marker.valid and d1.tiers[2].marker.position.x==256.5, "T2 marker re-found in its column")
+check(d1.tiers[2].marker.valid and d1.tiers[2].marker.surface==cs(1,2) and d1.tiers[2].marker.position.x==0.5, "T2 marker re-found at its origin")
 check(DS.resolve_tier(d1,3,0)==2 and DS.resolve_tier(d1,2,0)==nil and DS.resolve_tier(d1,1,0)==1 and DS.resolve_tier(d1,2,1)==2, "old tier numbers resolve")
 -- placing the old T3 blueprint registers a copy on (new) T2
 game.tick = 9
@@ -316,12 +341,14 @@ handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-hold", "import with an empty cursor asks for a blueprint")
 handlers.on_gui_click({player_index=1, element={tags={bpd="new"}}})
 check(storage.editing[1] and storage.editing[1].design_id==2, "new design opens the editor")
-surfaces["bpd-designer"].create_entity{name="lamp", position={x=4.5,y=256+4.5}}
+check(player.surface==cs(2,1) and cs(2,1)~=cs(1,1), "design 2 gets its own surface")
+cs(2,1).create_entity{name="lamp", position={x=4.5,y=4.5}}
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 check(DS.get(2).tiers[1].version==1 and DS.get(2).tiers[1].saved_tick~=nil, "design 2 saved with a timestamp")
 handlers["bpd-toggle"]({player_index=1})
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename", design=2}, text="Lamp block"}})
 check(DS.get(2).name=="Lamp block", "rename from the details pane")
+check(cs(2,1).localised_name[2]=="Lamp block", "renaming updates the surface's name")
 handlers.on_gui_selection_state_changed({player_index=1, element={tags={bpd="design_list"}, selected_index=1}})
 check(U().selected==1, "picking a list item selects that design")
 handlers.on_gui_click({player_index=1, element={tags={bpd="copies", design=1}}})
@@ -339,15 +366,15 @@ handlers.on_gui_click({player_index=1, element={tags={bpd="back", design=1}}})
 check(player.gui.screen.bpd_window ~= nil and player.gui.screen.bpd_copies == nil, "back returns to the designs window")
 handlers.on_gui_click({player_index=1, element={tags={bpd="delete_design", design=1}}})
 check(player.gui.screen.bpd_confirm_delete_design ~= nil and DS.get(1) ~= nil, "delete design asks first")
+local d1_surfaces = {cs(1,1)}
 handlers.on_gui_click({player_index=1, element={tags={bpd="delete_design_confirm", design=1}}})
 check(DS.get(1)==nil and storage.instances[inst3.id]==nil, "design deleted and its copy unlinked")
 check(U().selected==2 and player.gui.screen.bpd_window ~= nil, "designs window reopens on the remaining design")
-local left=0 for _,e in ipairs(entities) do if e.valid and e.surface.name=="bpd-designer" and e.position.y<128 then left=left+1 end end
-check(left==0, "design 1's cells are empty")
+check(not d1_surfaces[1].valid and next(storage.cell_surfaces[d1_surfaces[1].index] or {})==nil, "design 1's surfaces are deleted")
 
 -- ===== tiles =====
 local DSU = require("scripts.surface")
-local designer = surfaces["bpd-designer"]
+local designer
 local function ghosts_left(area) local n=0 for _,e in ipairs(designer.find_entities_filtered{area=area, type={"tile-ghost","entity-ghost"}}) do n=n+1 end return n end
 player.cursor_stack.clear()
 local c2=player.cursor_stack; c2.set_stack("blueprint"); c2.label="Paved"
@@ -355,8 +382,9 @@ c2.ents={{entity_number=1,name="lamp",position={x=2.5,y=2.5}}}
 c2.tiles={{name="concrete",position={x=0,y=0}},{name="concrete",position={x=1,y=0}},{name="concrete",position={x=2,y=0}}}
 handlers["bpd-toggle"]({player_index=1})
 local pd = DS.get(storage.editing[1].design_id)
-local pc = DSU.center(pd.id, 1)
-local parea = DSU.area(pd.id, 1)
+designer = cs(pd.id, 1)
+local pc = {x=0, y=0}
+local parea = nil
 check(designer.tile_name(pc.x, pc.y)=="concrete" and designer.tile_name(pc.x+2, pc.y)=="concrete", "imported blueprint tiles are built on the designer")
 check(ghosts_left(parea)==0, "no tile ghosts left after import")
 -- a tile ghost placed by the player is built at once
@@ -482,7 +510,7 @@ check(od and storage.editing[1].design_id==od.id, "offset design imported and be
 player.exit_remote_view()
 local oents = storage.scratch[1].ents
 local om; for _,e in ipairs(oents) do if e.name=="bpd-marker" then om=e end end
-local oc = require("scripts.surface").center(od.id, 1)
+local oc = {x=0, y=0}
 check(om.position.x==oc.x+20.5 and om.position.y==oc.y+30.5, "marker moved inside the contents")
 check(om.tags.bpd_ox==-20 and om.tags.bpd_oy==-30, "marker tags record the design origin's offset")
 local fpos; for _,e in ipairs(oents) do if e.name=="stone-furnace" then fpos=e.position end end
@@ -517,7 +545,7 @@ do
   local real_build = scratch.build_blueprint
   -- world builds leave a ghost behind, like the real game
   scratch.build_blueprint=function(p) local r=real_build(p)
-    if p.surface.name~='bpd-designer' then p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=scratch.ents[1].name, position=p.position} end
+    if not p.surface.name:find('^bpd%-') then p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=scratch.ents[1].name, position=p.position} end
     return r end
   local function E(name,x) return {name=name, position={x=x,y=0}} end
   local function Tl(name,x) return {name=name, position={x=x+0.5,y=2.5}} end
@@ -575,13 +603,98 @@ do
   check(cf.cancelled>=1 and not at("electric-furnace",2).to_be_upgraded(), "force match to T3 cancels the queued downgrade first")
   scratch.build_blueprint = real_build
 end
+-- ===== one surface per tier, no size limit =====
+do
+  local d2 = DS.get(2)
+  storage.designs[99] = nil
+  for k in pairs(storage.instances) do storage.instances[k] = nil end
+  player.cursor_stack.clear()
+  handlers.on_gui_click({player_index=1, element={tags={bpd="edit", design=2}}})
+  check(player.surface==cs(2,1), "editing design 2 on its own surface")
+  -- pan the remote view far away: the periodic pass generates chunks there and adds a radar
+  player.position = {x=1000, y=-1000}
+  handlers.nth_tick({tick=60})
+  handlers.nth_tick({tick=90})
+  local radar = cs(2,1).find_entity("bpd-editor-radar", {x=1152, y=-1152})
+  check(radar and radar.valid, "a radar is added on the grid where the editor is looking")
+  handlers.nth_tick({tick=120})
+  local radars=0 for _,e in ipairs(cs(2,1).find_entities_filtered{name="bpd-editor-radar"}) do radars=radars+1 end
+  check(radars==2, "only one radar per grid point ("..radars..")")
+  local far = cs(2,1).create_entity{name="entity-ghost", type="entity-ghost", inner_name="lamp", position={x=1000.5, y=-1000.5}}
+  handlers.on_built_entity({entity=far, player_index=1})
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
+  local found=false for _,e in ipairs(d2.tiers[1].snapshot) do if e.name=="lamp" and e.position.x==1000 and e.position.y==-1001 then found=true end end
+  check(d2.tiers[1].version==2 and found, "a lamp 1000 tiles from the origin is saved into the design")
+  -- add a T2: the whole surface is cloned, including the far lamp
+  handlers.on_gui_click({player_index=1, element={tags={bpd="new_tier"}}})
+  local farlamp=false for _,e in ipairs(cs(2,2).find_entities_filtered{name="lamp"}) do if e.position.x==1000.5 then farlamp=true end end
+  check(storage.editing[1].tier==2 and farlamp, "new tier clones far-away contents too")
+  -- switching surface in remote view to the other tier's surface edits that tier instead of leaving
+  local t2v = d2.tiers[2].version
+  cs(2,2).create_entity{name="small-electric-pole", position={x=3.5,y=3.5}}
+  player.set_controller({type=2, surface=cs(2,1)})
+  handlers.on_player_changed_surface({player_index=1})
+  check(storage.editing[1] and storage.editing[1].design_id==2 and storage.editing[1].tier==1, "moving to T1's surface switches the editor to T1")
+  check(d2.tiers[2].version==t2v+1, "and saves T2 on the way")
+  player.exit_remote_view()
+  check(storage.editing[1]==nil, "leaving remote view still saves and leaves")
+end
+
+-- ===== migration from the shared "bpd-designer" surface =====
+do
+  local legacy = game.create_surface("bpd-designer")
+  local function lcentre(id, tier) return {x=(tier-1)*256, y=(id-1)*256} end
+  -- design 7 with two tiers on rows 7, as an old save would have them
+  local c1, c2 = lcentre(7,1), lcentre(7,2)
+  local snap1 = {{name="lamp", position={x=2, y=2}}}
+  local snap2 = {{name="small-electric-pole", position={x=100.0, y=-101.0}}, {name="lamp", position={x=2.0, y=2.0}}}   -- floats: the mock compares with tostring
+  local m1 = legacy.create_entity{name="bpd-marker", position={x=c1.x+0.5, y=c1.y+0.5}}
+  local m2 = legacy.create_entity{name="bpd-marker", position={x=c2.x+0.5, y=c2.y+0.5}}
+  legacy.create_entity{name="bpd-editor-radar", position=c1}
+  legacy.create_entity{name="bpd-editor-radar", position=c2}
+  legacy.create_entity{name="lamp", position={x=c1.x+2.5, y=c1.y+2.5}}
+  legacy.create_entity{name="lamp", position={x=c2.x+2.5, y=c2.y+2.5}}
+  legacy.create_entity{name="small-electric-pole", position={x=c2.x+100.5, y=c2.y-100.5}}
+  legacy.set_tiles({{name="concrete", position={x=c2.x+1, y=c2.y+1}}})
+  -- a neighbour's entity just outside the cell (another design's area) must not come along
+  legacy.create_entity{name="steel-furnace", position={x=c2.x+140.5, y=c2.y+0.5}}
+  local outline = {valid=true, destroyed=false} outline.destroy=function() outline.valid=false end
+  storage.designs[7] = {id=7, name="Legacy", tiers={
+    {tier=1, version=3, export="E1", snapshot=snap1, snapshots={[3]=snap1}, tiles={}, marker=m1, outline=outline},
+    {tier=2, version=1, export="E2", snapshot=snap2, snapshots={[1]=snap2}, tiles={{name="concrete", position={x=1.0,y=1.0}}}, marker=m2}}}
+  storage.editing[1] = {design_id=7, tier=2}
+  player.set_controller({type=2, surface=legacy, position=c2})
+  handlers.config({})
+  local d7 = DS.get(7)
+  local s1, s2 = cs(7,1), cs(7,2)
+  check(s1 and s2 and s1~=s2 and s1.name:find("^bpd%-cell%-"), "each legacy tier gets its own surface")
+  check(not legacy.valid and surfaces["bpd-designer"]==nil, "the shared surface is deleted")
+  check(d7.tiers[1].version==3 and d7.tiers[1].export=="E1" and d7.tiers[2].tiles[1].name=="concrete", "stored versions, exports and tiles are untouched")
+  check(d7.tiers[1].marker.valid and d7.tiers[1].marker.surface==s1 and d7.tiers[1].marker.position.x==0.5, "T1 marker moved to its surface origin")
+  local function on(s, name, x, y) for _,e in ipairs(s.find_entities_filtered{name=name}) do if e.position.x==x and e.position.y==y then return true end end return false end
+  check(on(s1,"lamp",2.5,2.5) and on(s2,"lamp",2.5,2.5), "contents keep their offset from the marker")
+  check(on(s2,"small-electric-pole",100.5,-100.5), "contents near the old cell edge come along")
+  check(#s2.find_entities_filtered{name="steel-furnace"}==0, "nothing from outside the old cell is copied")
+  check(s2.tile_name(1,1)=="concrete", "tiles are moved too")
+  local markers=0 for _,e in ipairs(s2.find_entities_filtered{name="bpd-marker"}) do markers=markers+1 end
+  check(markers==1, "one marker per migrated surface")
+  check(not outline.valid, "old outline drawing removed")
+  check(player.surface==s2 and player.controller_type==2 and storage.editing[1].tier==2, "a player editing during the update is moved onto the new surface")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
+  check(d7.tiers[2].version==1, "saving the migrated tier unchanged keeps its version")
+  -- running the migration again does nothing
+  local n = 0 for _ in pairs(storage.cell_surfaces) do n = n + 1 end
+  handlers.config({})
+  local n2 = 0 for _ in pairs(storage.cell_surfaces) do n2 = n2 + 1 end
+  check(n == n2, "migration runs only once")
+end
 
 -- ===== designer forces: unlock all research while designing =====
 do
   local F = game.forces.player
   local D = game.forces["bpd-designer-player"]
   local DID; for id in pairs(storage.designs) do DID = id break end
-  local C = require("scripts.surface").center(DID, 1)
+  local C = {x=0, y=0}
   local function bar_button()
     for i = #gui_added, 1, -1 do local el = gui_added[i]
       if el.valid and el.tags and el.tags.bpd == "toggle_research" then return el end end
@@ -606,12 +719,12 @@ do
   check(serpent.line(player.printed[#player.printed]):find("research%-unlocked"), "team told who unlocked research")
 
   -- a ghost of an unresearched building placed on the designer is built, owned by the designer force
-  local g2 = surfaces["bpd-designer"].create_entity{name="entity-ghost", type="entity-ghost", inner_name="electric-furnace", position={x=C.x+9,y=C.y+9}, force=D}
+  local g2 = cs(DID,1).create_entity{name="entity-ghost", type="entity-ghost", inner_name="electric-furnace", position={x=C.x+9,y=C.y+9}, force=D}
   handlers.on_built_entity({entity=g2, player_index=1})
   local ef = entities[#entities]
   check(ef.name == "electric-furnace" and ef.force == D, "unresearched ghost revived on the designer force")
   -- something on the designer still owned by the real force (old save / other mod) is adopted when built
-  local stray = surfaces["bpd-designer"].create_entity{name="lamp", position={x=C.x+11.5,y=C.y+9.5}, force=F}
+  local stray = cs(DID,1).create_entity{name="lamp", position={x=C.x+11.5,y=C.y+9.5}, force=F}
   handlers.script_raised_built({entity=stray})
   check(stray.force == D, "entity raised on the designer by the real force is handed to the designer force")
 
@@ -671,9 +784,12 @@ do
   check(player.force == F, "stray player on the designer force restored on join")
 
   -- old saves: designer entities owned by the real force are adopted on configuration change
-  local old = surfaces["bpd-designer"].create_entity{name="inserter", position={x=C.x+3.5,y=C.y+3.5}, force=F}
-  handlers.config_changed({})
+  local old = cs(DID,1).create_entity{name="inserter", position={x=C.x+3.5,y=C.y+3.5}, force=F}
+  handlers.config({})
   check(old.force == D, "configuration change hands old designer entities to the designer force")
+  local all_d = true
+  for _, e in ipairs(cs(7,1).find_entities_filtered{}) do if e.force ~= D then all_d = false end end
+  check(all_d, "cells moved off the old shared surface end up on the designer force")
   local outside = nauvis.create_entity{name="inserter", position={x=500.5,y=500.5}, force=F}
   check(outside.force == F, "nothing outside the designer surface changes force")
 

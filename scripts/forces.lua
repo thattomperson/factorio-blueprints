@@ -14,7 +14,7 @@
 -- storage.real_forces[designer name] = real name
 -- storage.research_unlocked[real name] = true while that team's toggle is on
 --
--- Nothing here depends on how cells are laid out on the designer surface.
+-- Nothing here depends on how cells are laid out on the designer surfaces.
 
 local M = {}
 

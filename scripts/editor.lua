@@ -1,7 +1,7 @@
 -- Entering and leaving the designer surface, and the "creative" build rules that apply there.
 --
 -- storage.editing[player_index] = { design_id, tier, real_force }
--- The player views the designer surface through remote view; their character stays where it was.
+-- The player views the cell's own designer surface through remote view; their character stays where it was.
 -- While editing, the player is on their team's designer force (see scripts/forces.lua); real_force is the
 -- force they go back to.
 
@@ -24,8 +24,27 @@ function M.is_editing(player)
   return storage.editing[player.index] ~= nil
 end
 
+-- The cell whose designer surface the player is viewing in remote view (or nil).
+local function viewed_cell(player)
+  if player.controller_type ~= defines.controllers.remote then return nil end
+  return surf.cell_of(player.surface)
+end
+
+-- Is the player in remote view on the surface of the cell they are editing?
 local function on_designer(player)
-  return player.controller_type == defines.controllers.remote and player.surface.name == surf.NAME
+  local ed = storage.editing[player.index]
+  local cell = viewed_cell(player)
+  return ed ~= nil and cell ~= nil and cell.design_id == ed.design_id and cell.tier == ed.tier
+end
+
+local function view(player, cell, position)
+  storage.transitioning[player.index] = true
+  player.set_controller({
+    type = defines.controllers.remote,
+    surface = surf.surface_of(cell),
+    position = position or surf.ORIGIN,
+  })
+  storage.transitioning[player.index] = nil
 end
 
 function M.enter(player, design, tier)
@@ -39,23 +58,18 @@ function M.enter(player, design, tier)
   end
   local real_force = current and current.real_force
   if not current then real_force = forces.join(player) end
-  designs.ensure_tier(design, tier, player.force)
+  local cell = designs.ensure_tier(design, tier, player.force)
 
-  storage.transitioning[player.index] = true
   if not current then player.clear_cursor() end
-  player.set_controller({
-    type = defines.controllers.remote,
-    surface = surf.get(),
-    position = surf.center(design.id, tier),
-  })
-  storage.transitioning[player.index] = nil
+  view(player, cell)
 
+  storage.editing[player.index] = { design_id = design.id, tier = tier, real_force = real_force }
   if not on_designer(player) then
+    storage.editing[player.index] = nil
     forces.restore(player, real_force)
     player.print({ "bpd.enter-failed" })
     return false
   end
-  storage.editing[player.index] = { design_id = design.id, tier = tier, real_force = real_force }
   M.on_change(player)
   return true
 end
@@ -122,9 +136,8 @@ function M.delete_tier(player)
       end
       local p = game.get_player(index)
       if p and p.valid then
-        storage.transitioning[index] = true
-        p.set_controller({ type = defines.controllers.remote, surface = surf.get(), position = surf.center(design.id, other.tier) })
-        storage.transitioning[index] = nil
+        -- Players on a surviving tier are already on its surface; the deleted tier's viewers move over.
+        if not on_designer(p) then view(p, design.tiers[other.tier]) end
         M.on_change(p)
       end
     end
@@ -145,18 +158,28 @@ function M.save_in_place(player)
 end
 
 -- The player left the designer by themselves (Escape, switched surface, map view...): auto-save.
+-- Switching (in remote view) to another cell's surface saves the old cell and edits that one instead.
 function M.check_left(player)
   if storage.transitioning[player.index] then return end
-  if storage.editing[player.index] and not on_designer(player) then
-    M.leave(player, { save = true, deliver = true, exit = false })
+  local ed = storage.editing[player.index]
+  if not ed or on_designer(player) then return end
+  local cell = viewed_cell(player)
+  local design = cell and designs.get(cell.design_id)
+  if design and design.tiers[cell.tier] == cell then
+    local old = designs.get(ed.design_id)
+    if old and old.tiers[ed.tier] then designs.save(old, ed.tier, player.force) end
+    storage.editing[player.index] = { design_id = design.id, tier = cell.tier }
+    M.on_change(player)
+    return
   end
+  M.leave(player, { save = true, deliver = true, exit = false })
 end
 
 ---------------------------------------------------------------------------------------------------
 -- Creative rules on the designer surface
 
 local function is_designer(entity)
-  return entity and entity.valid and entity.surface.name == surf.NAME
+  return entity and entity.valid and surf.is_designer(entity.surface)
 end
 
 local function reject(entity, player_index)
@@ -170,7 +193,7 @@ end
 function M.on_built(event)
   local entity = event.entity
   if not is_designer(entity) then return end
-  if not surf.cell_at(entity.position) then
+  if not surf.cell_of(entity.surface) then   -- a leftover surface no cell owns any more
     reject(entity, event.player_index)
     return
   end
@@ -198,9 +221,12 @@ end
 
 -- Safety net for things the game builds or marks without raising an event we see (tile ghosts from a
 -- blueprint paste, tile deconstruction): settle every cell someone is editing a few times a second.
+-- Also keeps the part of the surface each editor is looking at generated and live (designs have no size limit).
 function M.on_nth_tick()
   local done = {}
-  for _, ed in pairs(storage.editing) do
+  for index, ed in pairs(storage.editing) do
+    local player = game.get_player(index)
+    if player and player.valid and on_designer(player) then surf.follow(player) end
     local key = ed.design_id .. ":" .. ed.tier
     local design = not done[key] and designs.get(ed.design_id)
     if design and design.tiers[ed.tier] then
