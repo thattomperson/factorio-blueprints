@@ -36,7 +36,7 @@ design deletes its surface, and surface names use a counter so numbers are never
   * holding a blueprint (inventory item or library record): open it on the designer. If it already has our
     marker, go to that design's cell; otherwise import it into a new design.
   * holding a blueprint book: import it (see "Blueprint books" below) and open the Designs window.
-  * on the designer: save and return. The fresh blueprint lands in your cursor.
+  * on the designer: save and return. The blueprint stays in the mod; take it from the Designs window (Get).
   * otherwise: open the Designs window (rename, Edit, Get blueprint, New design).
 * You view the designer through **remote view**, so your character stays put and safe. Invisible void-powered
   radars keep it live-visible: one at the origin, and more on a 384-tile grid wherever an editor looks (the

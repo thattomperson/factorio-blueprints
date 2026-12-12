@@ -87,7 +87,7 @@ function M.enter(player, design, tier)
   return true
 end
 
--- opts.save: capture the cell into the design. opts.deliver: put the blueprint in the cursor.
+-- opts.save: capture the cell into the design. The blueprint stays in the mod (take it from the Designs window).
 -- opts.exit: leave remote view (false when the player already left on their own).
 function M.leave(player, opts)
   local ed = storage.editing[player.index]
@@ -108,8 +108,7 @@ function M.leave(player, opts)
   end
   forces.restore(player, ed.real_force)
 
-  if design and saved and opts.deliver ~= false then
-    designs.give(player, design, ed.tier)
+  if design and saved then
     player.print({ changed and "bpd.saved" or "bpd.saved-unchanged", design.name, ed.tier, design.tiers[ed.tier].version })
   elseif design and opts.save and not saved then
     player.print({ "bpd.saved-empty", design.name })
@@ -204,7 +203,7 @@ function M.check_left(player)
     M.on_change(player)
     return
   end
-  M.leave(player, { save = true, deliver = true, exit = false })
+  M.leave(player, { save = true, exit = false })
 end
 
 ---------------------------------------------------------------------------------------------------
