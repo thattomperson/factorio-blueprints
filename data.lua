@@ -27,6 +27,8 @@ data:extend({
   -- every blueprint the mod saves, carrying tags {bpd_design, bpd_tier, bpd_version}.
   -- When a blueprint is placed in the world the marker identifies that placed copy (part 3).
   -- It has no sprite and no map colour, so it never shows up in the world or in blueprint previews.
+  -- It must stay rotatable: Factorio refuses to rotate a blueprint that holds a "not-rotatable"
+  -- entity. Its own direction is never read; copies take their rotation from the placement event.
   {
     type = "item",
     name = "bpd-marker",
@@ -44,7 +46,7 @@ data:extend({
     name = "bpd-marker",
     icon = BLUEPRINT_ICON,
     icon_size = 64,
-    flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-rotatable", "not-on-map" },
+    flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" },
     hidden = true,
     minable = { mining_time = 0.1 },
     max_health = 50,
