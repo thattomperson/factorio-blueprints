@@ -4,6 +4,7 @@ local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local gui = require("scripts.gui")
+local testing = require("scripts.testing")
 local forces = require("scripts.forces")
 
 local function init()
@@ -91,6 +92,8 @@ local function on_built(event)
     editor.on_built(event)
   elseif entity.type == "entity-ghost" and entity.ghost_name == designs.MARKER then
     instances.on_marker_ghost(entity, event.tags, event.player_index)
+  elseif testing.is_fixture(entity.type == "entity-ghost" and entity.ghost_name or entity.name) then
+    entity.destroy()   -- test fixtures only exist on the designer
   end
 end
 script.on_event(defines.events.on_built_entity, on_built)
@@ -104,7 +107,12 @@ script.on_nth_tick(30, editor.on_nth_tick)
 
 script.on_event(defines.events.on_gui_click, gui.on_click)
 script.on_event(defines.events.on_gui_text_changed, gui.on_text_changed)
-script.on_event(defines.events.on_gui_closed, gui.on_closed)
+script.on_event(defines.events.on_gui_closed, function(event)
+  editor.on_loader_changed(event)   -- the player may have changed a test loader's lane filters
+  gui.on_closed(event)
+end)
+script.on_event({ defines.events.on_player_rotated_entity, defines.events.on_player_flipped_entity,
+  defines.events.on_entity_settings_pasted }, editor.on_loader_changed)
 script.on_event(defines.events.on_gui_checked_state_changed, gui.on_checked_state_changed)
 script.on_event(defines.events.on_gui_selection_state_changed, gui.on_selection_state_changed)
 script.on_event(defines.events.on_gui_selected_tab_changed, gui.on_selected_tab_changed)

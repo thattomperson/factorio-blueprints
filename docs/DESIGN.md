@@ -100,6 +100,26 @@ the library entry; blueprints bigger than 224x224 got clipped (fixed in 0.2.9 by
   Updating a copy ghosts changed tiles and marks removed ones for deconstruction; Force match also removes any
   other placeable tile in the footprint. The lab floor is never captured.
 
+## Test sources and sinks
+
+* Fixtures are the mod's own hidden prototypes, placed from editing-bar buttons (`cursor_ghost`), so design
+  loaders/chests are never mistaken for them: `bpd-test-loader` (loader-1x1, `per_lane_filters`, 2 filters),
+  `bpd-test-chest` (infinity chest, `gui_mode = "all"`), `bpd-test-power` (electric energy interface). Each test
+  loader gets a hidden, unselectable, not-blueprintable `bpd-test-loader-chest` on its container side, filtered
+  to a stack of each lane item and set to remove unfiltered items (so an input loader is a sink). The 30-tick
+  settle sweep keeps those chests in step (moved on rotate, refilled on filter change, removed with the loader).
+* Test runs: `cell.running` per tier. On, everything in the cell has `disabled_by_script = false`; things built or
+  revived during a run run too. Leaving the cell (no other editor on it) stops the run. New tiers start stopped.
+* Saving (`designs.save`) and hand-made blueprints on the designer (`on_player_setup_blueprint`) run
+  `testing.strip`: test loaders/chests become `display-panel` entities (text like
+  `Input: left [item=iron-plate], right [item=copper-plate]`, `always_show`), tagged `bpd_test` with the fixture's
+  settings; test power is dropped; entity numbers are made contiguous and wires touching fixtures removed. The
+  strip happens before snapshotting, so snapshots, copy updates, force match, tier diffs and books all see the
+  panels. A tagged panel ghost revived on the designer is rebuilt as its fixture. Fixture ghosts in the world are
+  removed.
+* Needs an in-game check: which side a 1x1 loader's container is on for each loader type (the code tries the
+  other side if the loader doesn't pick up the chest), and that per-lane filter 1 is the left lane.
+
 ## Known limitations (v0.2)
 
 * Circuit/copper wires are not part of diffs: newly ghosted entities come without wires, and wire-only edits

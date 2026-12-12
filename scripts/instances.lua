@@ -10,6 +10,7 @@
 
 local surf = require("scripts.surface")
 local designs = require("scripts.designs")
+local testing = require("scripts.testing")
 local transform = require("scripts.transform")
 local diff = require("scripts.diff")
 
@@ -141,6 +142,14 @@ function M.on_player_setup_blueprint(event)
           bp.set_blueprint_entity_tags(index, tags)
         end
       end
+    end
+  end
+  -- A blueprint made by hand on the designer gets the same display panels as a saved one. Pasted back on the
+  -- designer, the panels turn into the test fixtures again.
+  for _, entity in pairs(mapping) do
+    if entity.valid then
+      if surf.is_designer(entity.surface) then testing.strip_blueprint(bp) end
+      break
     end
   end
 end

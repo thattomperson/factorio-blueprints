@@ -34,6 +34,14 @@ Every blueprint the mod saves contains a small, invisible design marker, so ever
 * **Force match**: make the copy exactly match the design, removing anything extra in its footprint.
 * Update all outdated copies, or upgrade/downgrade every copy of a tier, in one click.
 
+# Testing with real items
+
+* **Run test** switches the tier you are editing on, so you can watch it work. Leaving stops it again.
+* Designer-only **test loaders** (one item per lane), **test chests** and **test power** feed your design and
+  take its output away.
+* They never end up in your blueprints: each test loader or chest becomes a display panel saying what goes in on
+  each lane, so you know what to feed it. Loaders that are part of your design are kept as they are.
+
 # Blueprint books
 
 * **Get book** gives you a blueprint book of a design with one blueprint per tier. Export all designs as a book
