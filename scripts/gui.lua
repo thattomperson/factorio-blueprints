@@ -635,21 +635,21 @@ local function report(player, counts, err)
   if err then
     player.print({ err })
   elseif counts then
-    player.print({ "bpd.applied", counts.add, counts.remove, counts.upgrade, counts.paste })
+    player.print({ "bpd.applied", counts.add, counts.remove, counts.upgrade, counts.paste, counts.cancelled or 0 })
   end
 end
 
 local function run_all(player, list, fn)
-  local total = { add = 0, remove = 0, upgrade = 0, paste = 0 }
+  local total = { add = 0, remove = 0, upgrade = 0, paste = 0, cancelled = 0 }
   local n = 0
   for _, inst in pairs(list) do
     local counts = fn(inst)
     if counts then
       n = n + 1
-      for k, v in pairs(counts) do total[k] = total[k] + v end
+      for k, v in pairs(counts) do total[k] = (total[k] or 0) + v end
     end
   end
-  player.print({ "bpd.applied-many", n, total.add, total.remove, total.upgrade, total.paste })
+  player.print({ "bpd.applied-many", n, total.add, total.remove, total.upgrade, total.paste, total.cancelled })
 end
 
 local function selected_copies(player)

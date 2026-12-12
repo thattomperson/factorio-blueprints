@@ -5,6 +5,7 @@
 --   surface_index, position, force, t = { k, f },  -- transform from design space to world
 --   origin = { x, y },  -- design origin's offset from the marker, in design space (absent = zero)
 --   label (LuaRenderObject, alt-mode only)
+--   trail = { { tier, version } ... }  -- earlier states whose construction work may be unfinished
 -- }
 
 local surf = require("scripts.surface")
@@ -167,9 +168,17 @@ function M.on_tier_deleted(design_id, tier)
     if inst.tier == tier then
       M.unlink(inst)
       unlinked = unlinked + 1
-    elseif inst.tier > tier then
-      inst.tier = inst.tier - 1
-      refresh_label(inst)
+    else
+      if inst.tier > tier then
+        inst.tier = inst.tier - 1
+        refresh_label(inst)
+      end
+      local trail = {}
+      for _, s in ipairs(inst.trail or {}) do
+        if s.tier < tier then trail[#trail + 1] = s
+        elseif s.tier > tier then trail[#trail + 1] = { tier = s.tier - 1, version = s.version } end
+      end
+      inst.trail = trail
     end
   end
   return unlinked
@@ -205,17 +214,47 @@ function M.apply(inst, player, target_tier, mode)
   local ctx = context(inst, player)
   if not ctx then return nil, "bpd.err-gone" end
 
+  local from_cell = design.tiers[inst.tier]
+  local old = from_cell and from_cell.snapshots and from_cell.snapshots[inst.version]
+  local old_tiles = from_cell and from_cell.tile_snapshots and from_cell.tile_snapshots[inst.version]
+
+  -- Cancel whatever earlier changes left unfinished in this copy's area (old, new and earlier footprints),
+  -- so it neither blocks nor fights the new requests.
+  local prior, prior_tiles = {}, {}
+  local ents, tiles = {}, {}
+  local function add_all(dst, list) for _, e in pairs(list or {}) do dst[#dst + 1] = e end end
+  for _, s in ipairs(inst.trail or {}) do
+    local cell = design.tiers[s.tier]
+    local snap = cell and cell.snapshots and cell.snapshots[s.version]
+    local tl = cell and cell.tile_snapshots and cell.tile_snapshots[s.version]
+    if snap then prior[#prior + 1] = snap add_all(ents, snap) end
+    if tl then prior_tiles[#prior_tiles + 1] = tl add_all(tiles, tl) end
+  end
+  add_all(ents, old) add_all(ents, to_cell.snapshot)
+  add_all(tiles, old_tiles) add_all(tiles, to_cell.tiles)
+  local pending = diff.cancel_pending(ctx, diff.footprint(ctx, ents, tiles), { [MARKER] = true })
+  if pending.count == 0 then prior, prior_tiles = {}, {} end
+
   local counts
   if mode == "exact" then
     counts = diff.force_match(ctx, to_cell.snapshot, { [MARKER] = true }, to_cell.tiles)
   else
-    local from_cell = design.tiers[inst.tier]
-    local old = from_cell and from_cell.snapshots and from_cell.snapshots[inst.version]
-    local old_tiles = from_cell and from_cell.tile_snapshots and from_cell.tile_snapshots[inst.version]
     -- Without the old snapshot we can't know what to remove; only add/re-paste.
-    counts = diff.apply(ctx, diff.plan(old or {}, to_cell.snapshot))
-    diff.apply_tiles(ctx, diff.plan_tiles(old_tiles, to_cell.tiles), counts)
+    local real = diff.effective(ctx, old or {}, prior, pending)
+    local real_tiles = diff.effective_tiles(ctx, old_tiles, prior_tiles, pending)
+    counts = diff.apply(ctx, diff.plan(real, to_cell.snapshot))
+    diff.apply_tiles(ctx, diff.plan_tiles(real_tiles, to_cell.tiles), counts)
   end
+  counts.cancelled = pending.count
+
+  -- Remember the states this copy passed through while their work may still be unfinished.
+  local trail = {}
+  if pending.count > 0 then
+    for _, s in ipairs(inst.trail or {}) do trail[#trail + 1] = s end
+  end
+  trail[#trail + 1] = { tier = inst.tier, version = inst.version }
+  while #trail > 8 do table.remove(trail, 1) end
+  inst.trail = trail
   inst.tier = target_tier
   inst.version = to_cell.version
   refresh_label(inst)

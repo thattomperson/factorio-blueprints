@@ -52,6 +52,11 @@ the library entry; blueprints bigger than 224x224 get clipped.
   * same entity, different settings (recipe, filters, circuit conditions) -> paste settings / ghost over it
 * "Upgrade to tier N+1" acts on one placed instance, or from the designs window on all instances of a tier.
 * Placed rotation/flip is applied when mapping snapshot offsets to world positions.
+* Before any upgrade, downgrade, update or force match, every pending construction request inside the copy's
+  area (entity and tile ghosts, upgrade and deconstruction orders) is cancelled, so unfinished work from an
+  earlier change (T1 -> T2 -> T3 before bots finish T2) can't block the new requests. The new plan is made
+  against what is really built: each copy keeps a `trail` of earlier (tier, version) states while their work
+  may be unfinished, and entities whose orders were cancelled are matched to those snapshots.
 * "Delete tier" removes tier N: cells N+1.. are cloned one column left (the last column is wiped back to lab
   tiles), cell records and placed copies on later tiers are renumbered, and copies of tier N are unlinked (their
   marker is destroyed, buildings stay). Tier numbers stay stable for blueprints already saved: each design keeps
