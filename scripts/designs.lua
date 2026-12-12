@@ -16,7 +16,8 @@
 --   tiles,            -- normalised tile list of the latest version: { name, position = tile centre - marker }
 --   tile_snapshots,   -- { [version] = tiles } like snapshots (missing for versions saved before 0.2.6)
 --   saved_tick,       -- game.tick of the last save that changed the content
---   radar, marker, outline, label   -- runtime objects on the designer surface
+--   design_id, surface_index,      -- the cell's own designer surface (see surface.lua)
+--   radar, marker     -- runtime objects on that surface
 -- }
 
 local surf = require("scripts.surface")
@@ -27,6 +28,7 @@ local M = {}
 M.MARKER = "bpd-marker"
 
 function M.init()
+  surf.init()
   storage.designs = storage.designs or {}
   storage.next_design_id = storage.next_design_id or 1
   if not (storage.scratch and storage.scratch.valid) then
@@ -71,19 +73,21 @@ end
 -- Add the next tier, starting as an exact copy of `from_tier`'s cell. Returns the new tier number.
 function M.new_tier(design, from_tier, force)
   local tier = M.max_tier(design) + 1
-  local cell = M.ensure_tier(design, tier, force)   -- generates chunks, radar, marker
-  local surface = surf.get()
-  surface.clone_area({
-    source_area = surf.area(design.id, from_tier),
-    destination_area = surf.area(design.id, tier),
-    destination_surface = surface,
+  local source = surf.prepare_cell(design.tiers[from_tier], design, force)
+  local cell = M.ensure_tier(design, tier, force)   -- new surface with chunks, radar, marker
+  local area = surf.bounds(source)
+  source.clone_area({
+    source_area = area,
+    destination_area = area,
+    destination_surface = surf.surface_of(cell),
     clone_tiles = true,
     clone_entities = true,
     clone_decoratives = false,
     clear_destination_entities = true,
-    expand_map = false,
+    expand_map = true,
     create_build_effect_smoke = false,
   })
+  cell.radar, cell.marker = nil, nil
   surf.prepare_cell(cell, design, force)            -- re-find the cloned marker and radar
   return tier
 end
@@ -119,27 +123,6 @@ function M.tag_origin(tags)
   return { x = tags and tags.bpd_ox or 0, y = tags and tags.bpd_oy or 0 }
 end
 
--- Destroy everything in a cell's area and put the plain lab floor back.
-local function wipe_area(surface, area)
-  for _, e in pairs(surface.find_entities_filtered({ area = area })) do
-    if e.valid and e.type ~= "character" then e.destroy() end
-  end
-  local tiles = {}
-  for x = area.left_top.x, area.right_bottom.x - 1 do
-    for y = area.left_top.y, area.right_bottom.y - 1 do
-      local pos = { x = x, y = y }
-      tiles[#tiles + 1] = { name = surf.lab_tile_at(pos), position = pos }
-    end
-  end
-  surface.set_tiles(tiles, true, false, true, false)
-end
-
-local function drop_render(cell)
-  if cell.outline and cell.outline.valid then cell.outline.destroy() end
-  if cell.label and cell.label.valid then cell.label.destroy() end
-  cell.outline, cell.label = nil, nil
-end
-
 -- Re-tag a cell's stored export so it names its current tier number (after tiers moved).
 local function refresh_export(design, cell)
   if not cell.export then return end
@@ -155,54 +138,40 @@ local function refresh_export(design, cell)
   cell.export = stack.export_stack()
 end
 
--- Delete a tier: its designer cell is cleared and every later tier moves down one (cells, numbers, exports).
+-- Delete a tier: its surface is deleted and every later tier moves down one (numbers, exports, surface names).
 -- The caller handles placed copies and players on the designer. Returns false if it is the only tier.
 function M.delete_tier(design, tier, force)
   local max = M.max_tier(design)
   if max <= 1 or not design.tiers[tier] then return false end
-  local surface = surf.get()
 
-  drop_render(design.tiers[tier])
+  surf.delete(design.tiers[tier])
   for t = tier + 1, max do
-    -- Move cell t into column t-1 (overwriting whatever is there, including the deleted tier's contents).
-    surface.clone_area({
-      source_area = surf.area(design.id, t),
-      destination_area = surf.area(design.id, t - 1),
-      destination_surface = surface,
-      clone_tiles = true,
-      clone_entities = true,
-      clone_decoratives = false,
-      clear_destination_entities = true,
-      expand_map = false,
-      create_build_effect_smoke = false,
-    })
     local cell = design.tiers[t]
-    drop_render(cell)
     cell.tier = t - 1
-    cell.radar, cell.marker = nil, nil
     design.tiers[t - 1] = cell
   end
   design.tiers[max] = nil
-  wipe_area(surface, surf.area(design.id, max))
 
   design.deleted_tiers = design.deleted_tiers or {}
   design.deleted_tiers[#design.deleted_tiers + 1] = tier
 
   for t = tier, max - 1 do
     local cell = design.tiers[t]
-    surf.prepare_cell(cell, design, force)   -- re-find the moved marker and radar, redraw outline/label
+    surf.prepare_cell(cell, design, force)   -- shows the new tier number in the surface name
     refresh_export(design, cell)
   end
   return true
 end
 
--- Delete a whole design: every tier's cell is cleared. The caller handles placed copies and editors.
+-- Rename a design; its surfaces show the new name.
+function M.rename(design, name)
+  design.name = name
+  for _, cell in pairs(design.tiers) do surf.refresh_name(cell, design) end
+end
+
+-- Delete a whole design: every tier's surface goes. The caller handles placed copies and editors.
 function M.delete(design)
-  local surface = surf.get()
-  for t, cell in pairs(design.tiers) do
-    drop_render(cell)
-    wipe_area(surface, surf.area(design.id, t))
-  end
+  for _, cell in pairs(design.tiers) do surf.delete(cell) end
   storage.designs[design.id] = nil
 end
 
@@ -254,10 +223,10 @@ end
 -- pending deconstruction. Ghosts and proxies can be left over when the game doesn't raise a build/deconstruct
 -- event for them (e.g. tile ghosts from build_blueprint), and they are never captured into blueprints.
 function M.settle(design, tier)
-  local surface = surf.get()
-  local area = surf.area(design.id, tier)
-  revive_all(surface.find_entities_filtered({ area = area, type = { "entity-ghost", "tile-ghost" } }))
-  for _, proxy in pairs(surface.find_entities_filtered({ area = area, type = "deconstructible-tile-proxy" })) do
+  local surface = surf.surface_of(design.tiers[tier])
+  if not surface then return end
+  revive_all(surface.find_entities_filtered({ type = { "entity-ghost", "tile-ghost" } }))
+  for _, proxy in pairs(surface.find_entities_filtered({ type = "deconstructible-tile-proxy" })) do
     if proxy.valid then M.remove_tile_at(proxy) end
   end
 end
@@ -287,12 +256,12 @@ end
 -- Build a blueprint into a design cell that is still empty. Prints a warning if nothing could be built.
 local function build_into(player, design, tier, blueprint)
   local cell = design.tiers[tier]
-  local surface = surf.get()
+  local surface = surf.prepare_cell(cell, design, player.force)
 
   local ghosts = blueprint.build_blueprint({
     surface = surface,
     force = player.force,
-    position = surf.center(design.id, tier),
+    position = surf.ORIGIN,
     build_mode = defines.build_mode.forced,
     raise_built = false,
   })
@@ -300,7 +269,7 @@ local function build_into(player, design, tier, blueprint)
   M.settle(design, tier)   -- tile ghosts are not always among the returned ghosts
 
   -- An imported blueprint may carry a marker from another save/design; keep only ours.
-  for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER, area = surf.area(design.id, tier) })) do
+  for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER })) do
     if m ~= cell.marker then m.destroy() end
   end
 
@@ -365,7 +334,7 @@ local function normalise_tiles(tiles, origin)
 end
 M.normalise_tiles = normalise_tiles
 
--- The marker lives at the cell centre, which can be far from the design itself; captured as is it would
+-- The marker lives at the surface origin, which can be far from the design itself; captured as is it would
 -- stretch the blueprint's bounds with apparent empty space. Move it (in the blueprint only) to the tile
 -- inside the contents' bounding box nearest to where it was. It has no collision, so it can share a tile
 -- with a building. Returns the design origin's offset from the moved marker ({0, 0} if it did not move).
@@ -398,12 +367,13 @@ M.contain_marker = contain_marker
 -- Capture a design cell into a blueprint. Returns the scratch stack holding it (valid until next call).
 function M.save(design, tier, force)
   local cell = design.tiers[tier]
+  local surface = surf.prepare_cell(cell, design, force)
   M.settle(design, tier)
   local stack = M.scratch_blueprint()
   stack.create_blueprint({
-    surface = surf.get(),
+    surface = surface,
     force = force,
-    area = surf.area(design.id, tier),
+    area = surf.bounds(surface),
     always_include_tiles = true,
     include_entities = true,
     include_modules = true,

@@ -9,12 +9,10 @@ local function init()
   designs.init()
   editor.init()
   instances.init()
+  surf.migrate()   -- saves from before 0.2.9 kept every cell on one shared surface
 end
 
-script.on_init(function()
-  init()
-  surf.get()
-end)
+script.on_init(init)
 script.on_configuration_changed(init)
 
 -- Hotkey / shortcut:
@@ -77,7 +75,7 @@ end)
 local function on_built(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
-  if entity.surface.name == surf.NAME then
+  if surf.is_designer(entity.surface) then
     editor.on_built(event)
   elseif entity.type == "entity-ghost" and entity.ghost_name == designs.MARKER then
     instances.on_marker_ghost(entity, event.tags, event.player_index)
@@ -101,6 +99,8 @@ script.on_event(defines.events.on_gui_selected_tab_changed, gui.on_selected_tab_
 script.on_event(defines.events.on_gui_location_changed, gui.on_location_changed)
 script.on_event({ defines.events.on_player_display_resolution_changed, defines.events.on_player_display_scale_changed },
   gui.forget_locations)
+
+script.on_event(defines.events.on_surface_deleted, surf.on_surface_deleted)
 
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil
