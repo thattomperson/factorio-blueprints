@@ -89,8 +89,8 @@ data:extend({
 
 -- Test fixtures: sources, sinks and power for trying a design out with real items on the designer.
 -- They are the mod's own prototypes, so a loader or chest that is part of a design is never mistaken for one.
--- Saved blueprints never contain them: each test loader or test chest becomes a display panel saying what it
--- fed in or took out (scripts/testing.lua), and test power is dropped.
+-- Saved blueprints never contain them: each test loader, test chest or test pipe becomes a display panel saying
+-- what it fed in or took out (scripts/testing.lua), and test power is dropped.
 local TINT = { 1, 0.6, 1, 1 }
 
 local function test_item(name, icon, order)
@@ -163,9 +163,23 @@ power.gui_mode = "none"
 power.fast_replaceable_group = nil
 power.next_upgrade = nil
 
+-- Test pipe: an infinity pipe anyone can configure, a source or sink of one fluid for the design's pipes.
+local pipe = table.deepcopy(data.raw["infinity-pipe"]["infinity-pipe"])
+pipe.name = "bpd-test-pipe"
+pipe.icon = nil
+pipe.icons = { { icon = "__base__/graphics/icons/infinity-pipe.png", icon_size = 64, tint = TINT } }
+pipe.flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" }
+pipe.hidden = true
+pipe.minable = { mining_time = 0.1 }
+pipe.placeable_by = { item = "bpd-test-pipe", count = 1 }
+pipe.gui_mode = "all"
+pipe.fast_replaceable_group = nil
+pipe.next_upgrade = nil
+
 data:extend({
-  loader, loader_chest, chest, power,
+  loader, loader_chest, chest, pipe, power,
   test_item("bpd-test-loader", "__base__/graphics/icons/loader.png", "a"),
   test_item("bpd-test-chest", "__base__/graphics/icons/infinity-chest.png", "b"),
-  test_item("bpd-test-power", "__base__/graphics/icons/accumulator.png", "c"),
+  test_item("bpd-test-pipe", "__base__/graphics/icons/infinity-pipe.png", "c"),
+  test_item("bpd-test-power", "__base__/graphics/icons/accumulator.png", "d"),
 })
