@@ -167,7 +167,7 @@ power.next_upgrade = nil
 local pipe = table.deepcopy(data.raw["infinity-pipe"]["infinity-pipe"])
 pipe.name = "bpd-test-pipe"
 pipe.icon = nil
-pipe.icons = { { icon = "__base__/graphics/icons/infinity-pipe.png", icon_size = 64, tint = TINT } }
+pipe.icons = { { icon = "__base__/graphics/icons/pipe.png", icon_size = 64, tint = TINT } }
 pipe.flags = { "placeable-neutral", "player-creation", "not-upgradable", "not-on-map" }
 pipe.hidden = true
 pipe.minable = { mining_time = 0.1 }
@@ -180,6 +180,6 @@ data:extend({
   loader, loader_chest, chest, pipe, power,
   test_item("bpd-test-loader", "__base__/graphics/icons/loader.png", "a"),
   test_item("bpd-test-chest", "__base__/graphics/icons/infinity-chest.png", "b"),
-  test_item("bpd-test-pipe", "__base__/graphics/icons/infinity-pipe.png", "c"),
+  test_item("bpd-test-pipe", "__base__/graphics/icons/pipe.png", "c"),
   test_item("bpd-test-power", "__base__/graphics/icons/accumulator.png", "d"),
 })
