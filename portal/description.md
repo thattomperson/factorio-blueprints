@@ -8,6 +8,9 @@ all the copies you've placed when the design changes.
   instantly too.
 * Press **Ctrl+Alt+B** again, click **Save & return**, or just press Escape: the design is saved and the updated
   blueprint is put in your cursor.
+* **Unlock all research** on the editing bar lets you design with technologies, recipes and qualities you
+  haven't researched yet, so you can plan future tiers. It only applies on the designer; your real research is
+  never touched. Server admins can turn it off in the map settings.
 * With an empty hand, the hotkey opens the **Designs** window: a searchable list of designs, and for the
   selected one a tier picker, a live preview, its stats, and **Edit**, **Get blueprint** and **Placed copies**.
   Rename or delete designs, import the blueprint or book you are holding, or start a **New design**.
@@ -30,6 +33,14 @@ Every blueprint the mod saves contains a small, invisible design marker, so ever
 * **Downgrade**: the reverse, back to the previous tier.
 * **Force match**: make the copy exactly match the design, removing anything extra in its footprint.
 * Update all outdated copies, or upgrade/downgrade every copy of a tier, in one click.
+
+# Testing with real items
+
+* **Run test** switches the tier you are editing on, so you can watch it work. Leaving stops it again.
+* Designer-only **test loaders** (one item per lane), **test chests** and **test power** feed your design and
+  take its output away.
+* They never end up in your blueprints: each test loader or chest becomes a display panel saying what goes in on
+  each lane, so you know what to feed it. Loaders that are part of your design are kept as they are.
 
 # Blueprint books
 

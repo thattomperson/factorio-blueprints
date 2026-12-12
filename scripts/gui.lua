@@ -1,7 +1,8 @@
 -- GUIs:
 --   * Designs window (screen): searchable design list + details (tier picker, camera preview, stats, actions)
 --   * Copies window (screen): placed copies of one design, tabbed by tier, with filters, selection and bulk actions
---   * Editing bar (top): while on the designer: tier switcher, New tier, Delete tier, Save, Save & return
+--   * Editing bar (top): while on the designer: tier switcher, New tier, test run + test fixtures, Delete tier,
+--     Save, Save & return
 --   * Confirmation dialogs (screen): delete tier, delete design
 --
 -- Per-player GUI state lives in storage.ui[player_index]:
@@ -14,6 +15,8 @@ local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local surf = require("scripts.surface")
+local testing = require("scripts.testing")
+local forces = require("scripts.forces")
 
 local M = {}
 
@@ -111,7 +114,7 @@ local function saved(cell) return cell ~= nil and cell.version > 0 end
 
 -- Camera position and zoom that fit a cell's saved contents into a w x h widget.
 local function cell_view(design, tier, w, h)
-  local c = surf.center(design.id, tier)
+  local c = surf.ORIGIN
   local cell = design.tiers[tier]
   local snap = cell and cell.snapshot
   local x1, y1, x2, y2
@@ -128,7 +131,7 @@ local function cell_view(design, tier, w, h)
   else
     x1, y1, x2, y2 = -10, -10, 10, 10
   end
-  -- Snapshot positions are relative to the marker, which sits at the cell centre + 0.5.
+  -- Snapshot positions are relative to the marker, which sits at the surface origin + 0.5.
   local position = { x = c.x + 0.5 + (x1 + x2) / 2, y = c.y + 0.5 + (y1 + y2) / 2 }
   local zoom = math.min(w / ((x2 - x1) * 32), h / ((y2 - y1) * 32))
   zoom = math.max(0.03, math.min(1, zoom))
@@ -138,7 +141,12 @@ end
 local function add_camera(parent, design, tier, w, h)
   local box = parent.add({ type = "frame", style = "deep_frame_in_shallow_frame" })
   local position, zoom = cell_view(design, tier, w, h)
-  local cam = box.add({ type = "camera", position = position, surface_index = surf.get().index, zoom = zoom })
+  local surface = surf.surface_of(design.tiers[tier])
+  if not surface then
+    box.add({ type = "label", caption = { "bpd.no-preview" } })
+    return nil
+  end
+  local cam = box.add({ type = "camera", position = position, surface_index = surface.index, zoom = zoom })
   cam.style.width = w
   cam.style.height = h
   return cam
@@ -583,6 +591,24 @@ function M.refresh_bar(player)
   row.add({ type = "label", caption = saved(cell) and { "bpd.version", cell.version } or { "bpd.not-saved" } })
   row.add({ type = "line", direction = "vertical" })
 
+  -- Testing: run/pause the cell, empty it, and place test sources, sinks and power.
+  local running = cell and cell.running == true
+  row.add({ type = "sprite-button", style = "tool_button", sprite = running and "utility/pause" or "utility/play",
+    toggled = running, tooltip = { running and "bpd.test-pause-tooltip" or "bpd.test-run-tooltip" }, tags = { bpd = "test_run" } })
+  row.add({ type = "sprite-button", style = "tool_button", sprite = "utility/reset", tooltip = { "bpd.test-clear-tooltip" },
+    tags = { bpd = "test_clear" } })
+  for _, name in ipairs(testing.TOOLS) do
+    row.add({ type = "sprite-button", style = "tool_button", sprite = "item/" .. name,
+      tooltip = { "bpd.tool-tooltip-" .. name }, tags = { bpd = "test_tool", tool = name } })
+  end
+  row.add({ type = "line", direction = "vertical" })
+  if forces.allowed() and forces.is_designer(player.force) then
+    local on = forces.unlocked(player.force)
+    row.add({ type = "button", caption = { on and "bpd.research-on" or "bpd.research-off" }, toggled = on,
+      tooltip = { "bpd.research-tooltip" }, tags = { bpd = "toggle_research" } })
+    row.add({ type = "line", direction = "vertical" })
+  end
+
   local del = row.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
     tooltip = { "bpd.delete-tier-tooltip" }, tags = { bpd = "delete_tier" } })
   if max <= 1 then
@@ -807,8 +833,17 @@ function M.on_click(event)
     M.refresh_bar(player)
   elseif action == "save_return" then
     editor.leave(player, { save = true, deliver = true })
+  elseif action == "toggle_research" then
+    editor.toggle_research(player)
   elseif action == "new_tier" then
     editor.new_tier(player)
+  elseif action == "test_run" then
+    editor.toggle_test(player)
+    M.refresh_bar(player)
+  elseif action == "test_clear" then
+    editor.clear_test_items(player)
+  elseif action == "test_tool" then
+    if editor.is_editing(player) then testing.give_tool(player, tags.tool) end
   elseif action == "delete_tier" then
     M.confirm_delete_tier(player)
   elseif action == "delete_tier_confirm" then
@@ -935,7 +970,7 @@ function M.on_text_changed(event)
   if tags.bpd == "rename" then
     local design = designs.get(tags.design)
     if design and event.element.text ~= "" then
-      design.name = event.element.text
+      designs.rename(design, event.element.text)
       refresh_list(player)
     end
   elseif tags.bpd == "search" then

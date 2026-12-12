@@ -10,6 +10,7 @@
 
 local surf = require("scripts.surface")
 local designs = require("scripts.designs")
+local testing = require("scripts.testing")
 local transform = require("scripts.transform")
 local diff = require("scripts.diff")
 
@@ -124,11 +125,11 @@ function M.on_player_setup_blueprint(event)
   if not ok or not mapping then return end
   for index, entity in pairs(mapping) do
     if entity.valid and entity.name == MARKER then
-      if entity.surface.name == surf.NAME then
-        local id, tier = surf.cell_at(entity.position)
-        local design = id and designs.get(id)
-        local cell = design and design.tiers[tier]
-        if cell then
+      if surf.is_designer(entity.surface) then
+        local cell = surf.cell_of(entity.surface)
+        local design = cell and designs.get(cell.design_id)
+        local tier = cell and cell.tier
+        if design and design.tiers[tier] == cell then
           local origin = designs.contain_marker(bp, bp.get_blueprint_entities() or {}, index)
           bp.set_blueprint_entity_tags(index, designs.marker_tags(design, tier, cell.version, origin))
         end
@@ -141,6 +142,14 @@ function M.on_player_setup_blueprint(event)
           bp.set_blueprint_entity_tags(index, tags)
         end
       end
+    end
+  end
+  -- A blueprint made by hand on the designer gets the same display panels as a saved one. Pasted back on the
+  -- designer, the panels turn into the test fixtures again.
+  for _, entity in pairs(mapping) do
+    if entity.valid then
+      if surf.is_designer(entity.surface) then testing.strip_blueprint(bp) end
+      break
     end
   end
 end

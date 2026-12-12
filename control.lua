@@ -4,18 +4,29 @@ local designs = require("scripts.designs")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local gui = require("scripts.gui")
+local testing = require("scripts.testing")
+local forces = require("scripts.forces")
 
 local function init()
+  forces.init()
   designs.init()
   editor.init()
   instances.init()
+  surf.migrate()   -- saves from before 0.2.9 kept every cell on one shared surface
 end
 
-script.on_init(function()
+script.on_init(init)
+script.on_configuration_changed(function()
   init()
-  surf.get()
+  -- Saves from before designer forces (and cells just moved by surf.migrate): hand designer surfaces'
+  -- contents to the designer forces, pick up technologies added by mods, and send home anyone stuck on a
+  -- designer force.
+  for _, surface in pairs(game.surfaces) do
+    if surf.is_designer(surface) then forces.adopt_surface(surface) end
+  end
+  forces.sync_all()
+  forces.restore_strays(editor.is_editing)
 end)
-script.on_configuration_changed(init)
 
 -- Hotkey / shortcut:
 --   on the designer  -> save & return
@@ -77,10 +88,12 @@ end)
 local function on_built(event)
   local entity = event.entity
   if not (entity and entity.valid) then return end
-  if entity.surface.name == surf.NAME then
+  if surf.is_designer(entity.surface) then
     editor.on_built(event)
   elseif entity.type == "entity-ghost" and entity.ghost_name == designs.MARKER then
     instances.on_marker_ghost(entity, event.tags, event.player_index)
+  elseif testing.is_fixture(entity.type == "entity-ghost" and entity.ghost_name or entity.name) then
+    entity.destroy()   -- test fixtures only exist on the designer
   end
 end
 script.on_event(defines.events.on_built_entity, on_built)
@@ -94,7 +107,12 @@ script.on_nth_tick(30, editor.on_nth_tick)
 
 script.on_event(defines.events.on_gui_click, gui.on_click)
 script.on_event(defines.events.on_gui_text_changed, gui.on_text_changed)
-script.on_event(defines.events.on_gui_closed, gui.on_closed)
+script.on_event(defines.events.on_gui_closed, function(event)
+  editor.on_loader_changed(event)   -- the player may have changed a test loader's lane filters
+  gui.on_closed(event)
+end)
+script.on_event({ defines.events.on_player_rotated_entity, defines.events.on_player_flipped_entity,
+  defines.events.on_entity_settings_pasted }, editor.on_loader_changed)
 script.on_event(defines.events.on_gui_checked_state_changed, gui.on_checked_state_changed)
 script.on_event(defines.events.on_gui_selection_state_changed, gui.on_selection_state_changed)
 script.on_event(defines.events.on_gui_selected_tab_changed, gui.on_selected_tab_changed)
@@ -102,6 +120,22 @@ script.on_event(defines.events.on_gui_location_changed, gui.on_location_changed)
 script.on_event({ defines.events.on_player_display_resolution_changed, defines.events.on_player_display_scale_changed },
   gui.forget_locations)
 
+script.on_event(defines.events.on_surface_deleted, surf.on_surface_deleted)
+
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil
+end)
+
+script.on_event({ defines.events.on_research_finished, defines.events.on_research_reversed }, forces.on_research_changed)
+script.on_event(defines.events.on_pre_player_crafted_item, forces.on_pre_player_crafted_item)
+script.on_event(defines.events.on_player_joined_game, function()
+  forces.restore_strays(editor.is_editing)
+end)
+script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
+  if event.setting ~= forces.SETTING then return end
+  forces.sync_all()
+  for index in pairs(storage.editing) do
+    local p = game.get_player(index)
+    if p and p.valid then editor.on_change(p) end
+  end
 end)
