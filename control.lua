@@ -98,6 +98,9 @@ script.on_event(defines.events.on_gui_closed, gui.on_closed)
 script.on_event(defines.events.on_gui_checked_state_changed, gui.on_checked_state_changed)
 script.on_event(defines.events.on_gui_selection_state_changed, gui.on_selection_state_changed)
 script.on_event(defines.events.on_gui_selected_tab_changed, gui.on_selected_tab_changed)
+script.on_event(defines.events.on_gui_location_changed, gui.on_location_changed)
+script.on_event({ defines.events.on_player_display_resolution_changed, defines.events.on_player_display_scale_changed },
+  gui.forget_locations)
 
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil

@@ -6,7 +6,8 @@
 --
 -- Per-player GUI state lives in storage.ui[player_index]:
 --   { search, selected (design id), tier, list_ids, refs = { list },
---     copies = { design, tab, status, surface, selected = { [inst id] = true }, visible, surfaces, moves, refs } }
+--     copies = { design, tab, status, surface, selected = { [inst id] = true }, visible, surfaces, moves, refs },
+--     locations = { [window name] = GuiLocation } }
 
 local books = require("scripts.books")
 local designs = require("scripts.designs")
@@ -24,8 +25,6 @@ local CONFIRM_DESIGN = "bpd_confirm_delete_design"
 
 local STATUS_ANY, STATUS_OUTDATED, STATUS_CURRENT = 1, 2, 3
 
-local function destroy(element) if element and element.valid then element.destroy() end end
-
 local function ui(player)
   storage.ui = storage.ui or {}
   local u = storage.ui[player.index]
@@ -35,6 +34,21 @@ local function ui(player)
   end
   return u
 end
+
+-- Windows that remember where the player dragged them. Confirmation dialogs always open centred.
+local REMEMBER = { [WINDOW] = true, [COPIES] = true }
+
+-- Saved only from on_gui_location_changed (i.e. when the player drags a window): a freshly
+-- auto-centred frame may not report its final location yet.
+local function remember_location(element)
+  if not (REMEMBER[element.name] and element.location) then return end
+  local u = storage.ui and storage.ui[element.player_index]
+  if not u then return end
+  u.locations = u.locations or {}
+  u.locations[element.name] = { x = element.location.x, y = element.location.y }
+end
+
+local function destroy(element) if element and element.valid then element.destroy() end end
 
 local function filler(parent, style, drag_target)
   local w = parent.add({ type = "empty-widget", style = style, ignored_by_interaction = drag_target == nil })
@@ -68,9 +82,15 @@ local function titlebar(frame, caption, opts)
 end
 
 local function screen_frame(player, name)
+  local u = ui(player)
   destroy(player.gui.screen[name])
   local frame = player.gui.screen.add({ type = "frame", name = name, direction = "vertical" })
-  frame.auto_center = true
+  local saved_location = REMEMBER[name] and u.locations and u.locations[name]
+  if saved_location then
+    frame.location = { x = saved_location.x, y = saved_location.y }
+  else
+    frame.auto_center = true
+  end
   return frame
 end
 
@@ -635,21 +655,21 @@ local function report(player, counts, err)
   if err then
     player.print({ err })
   elseif counts then
-    player.print({ "bpd.applied", counts.add, counts.remove, counts.upgrade, counts.paste })
+    player.print({ "bpd.applied", counts.add, counts.remove, counts.upgrade, counts.paste, counts.cancelled or 0 })
   end
 end
 
 local function run_all(player, list, fn)
-  local total = { add = 0, remove = 0, upgrade = 0, paste = 0 }
+  local total = { add = 0, remove = 0, upgrade = 0, paste = 0, cancelled = 0 }
   local n = 0
   for _, inst in pairs(list) do
     local counts = fn(inst)
     if counts then
       n = n + 1
-      for k, v in pairs(counts) do total[k] = total[k] + v end
+      for k, v in pairs(counts) do total[k] = (total[k] or 0) + v end
     end
   end
-  player.print({ "bpd.applied-many", n, total.add, total.remove, total.upgrade, total.paste })
+  player.print({ "bpd.applied-many", n, total.add, total.remove, total.upgrade, total.paste, total.cancelled })
 end
 
 local function selected_copies(player)
@@ -922,6 +942,17 @@ function M.on_text_changed(event)
     ui(player).search = event.element.text
     refresh_list(player)
   end
+end
+
+function M.on_location_changed(event)
+  local el = event.element
+  if el and el.valid then remember_location(el) end
+end
+
+-- A saved position may be off-screen after the resolution or UI scale changes, so go back to centring.
+function M.forget_locations(event)
+  local u = storage.ui and storage.ui[event.player_index]
+  if u then u.locations = nil end
 end
 
 function M.on_closed(event)

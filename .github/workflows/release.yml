@@ -96,3 +96,15 @@ jobs:
           fi
           echo "$RESULT"
           [ "$(echo "$RESULT" | jq -r '.success // false')" = "true" ] || { echo "::error::Upload failed"; exit 1; }
+
+      - name: Update the mod portal page
+        # Title, summary, description, tags etc. come from portal/. A failure here doesn't undo the release.
+        continue-on-error: true
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+        run: |
+          if [ -z "$FACTORIO_API_KEY" ]; then
+            echo "::warning::FACTORIO_API_KEY secret is not set; skipping the mod portal page update."
+            exit 0
+          fi
+          tools/portal-details.sh "${{ steps.mod.outputs.name }}"

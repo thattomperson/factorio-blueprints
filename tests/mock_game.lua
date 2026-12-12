@@ -19,10 +19,13 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
   e.silent_revive=function() e.valid=false
     if e.type=="tile-ghost" then e.surface.set_tiles({{name=e.ghost_name, position={x=math.floor(e.position.x), y=math.floor(e.position.y)}}}) return {}, nil, nil end
     local r=new_entity{name=e.ghost_name, position=e.position, surface=e.surface, force={name="player"}} entities[#entities+1]=r return {}, r, nil end
-  e.cancel_deconstruction=function() end
   setmetatable(e, {__newindex=function(t,k,v) if k=='minable' then error('LuaEntity::minable is read only.') end rawset(t,k,v) end})
-  e.order_upgrade=function(p) orders.upgrade[#orders.upgrade+1]={e=e,target=p.target.name} end
-  e.order_deconstruction=function() orders.decon[#orders.decon+1]=e end
+  e.order_upgrade=function(p) rawset(e,'upgrade_target',p.target.name) orders.upgrade[#orders.upgrade+1]={e=e,target=p.target.name} end
+  e.order_deconstruction=function() rawset(e,'decon',true) orders.decon[#orders.decon+1]=e end
+  e.to_be_upgraded=function() return e.upgrade_target~=nil end
+  e.cancel_upgrade=function() local had=e.upgrade_target~=nil rawset(e,'upgrade_target',nil) return had end
+  e.to_be_deconstructed=function() return e.decon==true end
+  e.cancel_deconstruction=function() rawset(e,'decon',nil) end
   return e end
 local function new_surface(name) local s = {name=name, valid=true}
   s.request_to_generate_chunks=function() end; s.force_generate_chunk_requests=function() end
@@ -91,7 +94,7 @@ game = { surfaces = surfaces, tick=0 }
 game.create_surface=function(n) local s=new_surface(n) s.index=2 surfaces[n]=s surfaces[2]=s return s end
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
-local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, style={}, children={}, valid=true} el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, force={chart=function() end}, controller_type=1, surface=nauvis, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
@@ -257,6 +260,28 @@ handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text
 check(#U().refs.list.items==0, "search filters the list")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
 check(#U().refs.list.items==1, "clearing the search shows it again")
+-- the window keeps the place the player dragged it to when it is rebuilt
+local w0 = player.gui.screen.bpd_window
+check(w0.auto_center == true and w0.location == nil, "designs window opens centred")
+w0.location = {x=40, y=60}
+handlers.on_gui_location_changed({player_index=1, element=w0})
+require("scripts.gui").open_window(player)
+local w1 = player.gui.screen.bpd_window
+check(w1 ~= w0 and w1.location.x==40 and w1.location.y==60 and not w1.auto_center, "rebuilt window stays where it was dragged")
+w1.location = {x=70, y=90}
+handlers.on_gui_location_changed({player_index=1, element=w1})
+require("scripts.gui").open_copies(player, 1)
+check(player.gui.screen.bpd_copies.auto_center == true, "copies window has its own position (still centred)")
+local c0 = player.gui.screen.bpd_copies
+c0.location = {x=5, y=6}
+handlers.on_gui_location_changed({player_index=1, element=c0})
+require("scripts.gui").open_copies(player, 1)
+check(player.gui.screen.bpd_copies.location.x==5, "copies window remembers its own position")
+require("scripts.gui").open_window(player)
+check(player.gui.screen.bpd_window.location.y==90, "designs window position is kept separately")
+require("scripts.gui").forget_locations({player_index=1})
+require("scripts.gui").open_window(player)
+check(player.gui.screen.bpd_window.auto_center == true and player.gui.screen.bpd_window.location == nil, "resolution change re-centres")
 handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-hold", "import with an empty cursor asks for a blueprint")
 handlers.on_gui_click({player_index=1, element={tags={bpd="new"}}})
@@ -454,4 +479,70 @@ local se = {{entity_number=1,name="lamp",position={x=0.5,y=0.5}},{entity_number=
 st.ents = se
 local r = DS.contain_marker(st, se, 2)
 check(r.x==0 and r.y==0 and se[2].position.x==1.5, "marker already inside stays put")
+
+-- ===== upgrading again before the last change finished =====
+local INST = require("scripts.instances")
+do
+  local scratch = storage.scratch[1]
+  local real_build = scratch.build_blueprint
+  -- world builds leave a ghost behind, like the real game
+  scratch.build_blueprint=function(p) local r=real_build(p)
+    if p.surface.name~='bpd-designer' then p.surface.create_entity{name="entity-ghost", type="entity-ghost", inner_name=scratch.ents[1].name, position=p.position} end
+    return r end
+  local function E(name,x) return {name=name, position={x=x,y=0}} end
+  local function Tl(name,x) return {name=name, position={x=x+0.5,y=2.5}} end
+  local t1 = {E("stone-furnace",2), E("lamp",4), E("inserter",6)}
+  local t2 = {E("steel-furnace",2), E("inserter",6), E("small-electric-pole",8)}
+  local t3 = {E("electric-furnace",2), E("inserter",6), E("small-electric-pole",8), E("substation",10)}
+  local l1 = {Tl("stone-path",0)}
+  local l2 = {Tl("concrete",0), Tl("concrete",1)}
+  local l3 = {Tl("refined-concrete",0), Tl("refined-concrete",1)}
+  local function cell(snap, tl) return {version=1, snapshot=snap, snapshots={snap}, tiles=tl, tile_snapshots={tl}} end
+  storage.designs[99] = {id=99, name="Race", tiers={cell(t1,l1), cell(t2,l2), cell(t3,l3)}}
+  local O = {x=2000.5, y=2000.5}
+  local mk = nauvis.create_entity{name="bpd-marker", position={x=O.x,y=O.y}}
+  local ri = {id=mk.unit_number, marker=mk, design=99, tier=1, version=1, surface_index=1, position=mk.position, force="player", t=T.IDENTITY}
+  storage.instances[ri.id] = ri
+  -- the copy is fully built at T1
+  local function at(name, x) for _,e in ipairs(nauvis.find_entities_filtered{area={{O.x+x-0.1,O.y-0.1},{O.x+x+0.1,O.y+0.1}}}) do
+    if e.valid and (e.type=="entity-ghost" and e.ghost_name or e.name)==name then return e end end end
+  local function ghosts(name, x) local n=0 for _,e in ipairs(nauvis.find_entities_filtered{area={{O.x+x-0.1,O.y-0.1},{O.x+x+0.1,O.y+0.1}}, type="entity-ghost"}) do if e.ghost_name==name then n=n+1 end end return n end
+  local function tghost(x) local r={} for _,g in ipairs(nauvis.find_entities_filtered{area={{2001+x+0.1,2003.1},{2001+x+0.9,2003.9}}, type="tile-ghost"}) do r[#r+1]=g.ghost_name end return table.concat(r,",") end
+  for _,e in ipairs(t1) do nauvis.create_entity{name=e.name, position={x=O.x+e.position.x, y=O.y}} end
+  nauvis.set_tiles({{name="stone-path", position={x=2001,y=2003}}})
+  local furnace, lamp = at("stone-furnace",2), at("lamp",4)
+
+  local c2 = INST.upgrade(ri, nil)
+  check(ri.tier==2 and c2.cancelled==0, "T1 -> T2 with nothing pending cancels nothing")
+  check(furnace.upgrade_target=="steel-furnace" and lamp.decon and ghosts("small-electric-pole",8)==1, "T2 orders: furnace upgrade, lamp removal, pole ghost")
+  check(tghost(0)=="concrete" and tghost(1)=="concrete", "T2 ghosts concrete on both tiles")
+
+  -- robots did nothing yet; go straight on to T3
+  local c3 = INST.upgrade(ri, nil)
+  check(ri.tier==3, "copy moved on to T3")
+  check(c3.cancelled==5, "T2's upgrade, removal, pole ghost and two tile ghosts were cancelled ("..c3.cancelled..")")
+  check(furnace.valid and furnace.upgrade_target=="electric-furnace", "the still-stone furnace is ordered straight to electric")
+  check(ghosts("steel-furnace",2)==0 and ghosts("electric-furnace",2)==0, "no stale furnace ghost over it")
+  check(lamp.valid and lamp.decon, "T1 lamp that T2 dropped is still marked for removal")
+  check(ghosts("small-electric-pole",8)==1, "pole ghosted once (T2's ghost replaced, not doubled)")
+  check(ghosts("substation",10)==1, "T3's new substation ghosted")
+  check(tghost(0)=="refined-concrete" and tghost(1)=="refined-concrete", "tiles ghosted as T3 refined concrete, T2 concrete gone")
+  check(#ri.trail==2 and ri.trail[1].tier==1 and ri.trail[2].tier==2, "copy remembers T1 and T2 as possibly unfinished")
+
+  -- robots finish T3; the next update has nothing to cancel and forgets the trail
+  for _,e in ipairs(nauvis.find_entities_filtered{area={{O.x-1,O.y-1},{O.x+12,O.y+4}}}) do
+    if e.type=="entity-ghost" then local _, r = e.silent_revive() elseif e.type=="tile-ghost" then e.silent_revive() end end
+  furnace.valid=false nauvis.create_entity{name="electric-furnace", position={x=O.x+2,y=O.y}}
+  lamp.valid=false
+  local cu = INST.update(ri, nil, "safe")
+  check(cu.cancelled==0 and cu.add==0 and cu.remove==0 and cu.upgrade==0, "finished copy: update changes and cancels nothing")
+  check(#ri.trail==1 and ri.trail[1].tier==3, "trail reset to the current state once nothing was pending")
+
+  -- force match also clears what an unfinished change left behind
+  INST.downgrade(ri, nil)
+  check(ri.tier==2 and at("electric-furnace",2).upgrade_target=="steel-furnace", "downgrade to T2 queued")
+  local cf = INST.apply(ri, nil, 3, "exact")
+  check(cf.cancelled>=1 and not at("electric-furnace",2).to_be_upgraded(), "force match to T3 cancels the queued downgrade first")
+  scratch.build_blueprint = real_build
+end
 print("all passed")

@@ -1,0 +1,26 @@
+name: Update mod portal page
+
+# Pushes portal/ (title, summary, description, tags, ...) to the Factorio mod portal without cutting a release.
+# release.yml does the same after every release.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to take portal/ from
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Update the mod portal page
+        env:
+          FACTORIO_API_KEY: ${{ secrets.FACTORIO_API_KEY }}
+        run: tools/portal-details.sh
