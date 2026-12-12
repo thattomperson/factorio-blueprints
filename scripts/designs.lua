@@ -399,7 +399,7 @@ function M.save(design, tier, force)
   if not stack.is_blueprint_setup() then
     return nil
   end
-  testing.strip_blueprint(stack)   -- test loaders/chests become display panels, test power is dropped
+  testing.strip_blueprint(stack)   -- test loaders/chests/pipes become display panels, test power is dropped
 
   local entities = stack.get_blueprint_entities() or {}
   local marker_index
