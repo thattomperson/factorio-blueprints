@@ -6,12 +6,14 @@ local instances = require("scripts.instances")
 local gui = require("scripts.gui")
 local testing = require("scripts.testing")
 local forces = require("scripts.forces")
+local rates = require("scripts.rates")
 
 local function init()
   forces.init()
   designs.init()
   editor.init()
   instances.init()
+  rates.init()
   surf.migrate()   -- saves from before 0.2.9 kept every cell on one shared surface
 end
 
@@ -120,7 +122,11 @@ script.on_event(defines.events.on_gui_location_changed, gui.on_location_changed)
 script.on_event({ defines.events.on_player_display_resolution_changed, defines.events.on_player_display_scale_changed },
   gui.forget_locations)
 
-script.on_event(defines.events.on_surface_deleted, surf.on_surface_deleted)
+script.on_event(defines.events.on_surface_deleted, function(event)
+  surf.on_surface_deleted(event)
+  rates.on_surface_deleted(event)
+end)
+script.on_event(defines.events.on_tick, rates.on_tick)
 
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil
