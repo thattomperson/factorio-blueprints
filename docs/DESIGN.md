@@ -106,9 +106,23 @@ the library entry; blueprints bigger than 224x224 got clipped (fixed in 0.2.9 by
   loaders/chests are never mistaken for them: `bpd-test-loader` (loader-1x1, `per_lane_filters`, 2 filters),
   `bpd-test-chest` (infinity chest, `gui_mode = "all"`), `bpd-test-pipe` (infinity pipe, `gui_mode = "all"`),
   `bpd-test-power` (electric energy interface). Each test
-  loader gets a hidden, unselectable, not-blueprintable `bpd-test-loader-chest` on its container side, filtered
-  to a stack of each lane item and set to remove unfiltered items (so an input loader is a sink). The 30-tick
-  settle sweep keeps those chests in step (moved on rotate, refilled on filter change, removed with the loader).
+  loader gets a hidden, unselectable, not-blueprintable `bpd-test-loader-chest` on its container side. It is a
+  plain 400-slot container (an infinity chest refills inside the engine, so nothing could count what the loader
+  took): the script tops a source's box up to max(stack, 3 intervals at top speed) of each lane item and removes
+  anything else, and empties a sink's box. The 30-tick settle sweep keeps those chests in step (moved on rotate,
+  restocked on filter change, removed with the loader); during a run the meter services them instead.
+* Test rates (`scripts/rates.lua`, `storage.meters[surface_index]`): starting a run or Clear (once run) resets the
+  count and clears the designer force's production statistics for the tier's surface. While running, every
+  `LOADER_INTERVAL` (10) ticks each loader box is serviced and counted (source: last level minus current; sink:
+  contents, then cleared). Test pipes are taken over: their infinity filter is moved to `storage.held_pipes` and
+  every tick a source fills its fluid segment (`add_fluid_segment_fluid`, counted from the second top-up) and a
+  sink empties it (`clear_fluid_segment_fluid`). Filters go back on stop, leave and before every save capture
+  (re-held right after); a filter the player sets during a run is picked up within 30 ticks. A snapshot of the
+  totals each second gives a rolling one-minute window. Machine rows are `get_flow_count{count = true}` over the
+  one-minute precision divided by min(60 s, time since start), frozen when the run stops. The left-side panel
+  (`bpd_rates`) is rebuilt every second during a run. Test chests are not metered.
+  Needs an in-game check: that a test pipe with no filter acts as a plain pipe of its segment, and the
+  segment calls' behaviour in 2.1.
 * Test runs: `cell.running` per tier. On, everything in the cell has `disabled_by_script = false`; things built or
   revived during a run run too. Leaving the cell (no other editor on it) stops the run. New tiers start stopped.
 * Saving (`designs.save`) and hand-made blueprints on the designer (`on_player_setup_blueprint`) run
