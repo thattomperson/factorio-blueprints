@@ -911,6 +911,28 @@ do
   check(td.tiers[1].running==nil and belt.disabled_by_script==true and src.disabled_by_script==true, "stopping disables everything again")
   handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
 
+  -- a second player on the same cell sees the run state change without touching anything
+  do
+    local p2 = { index=2, valid=true, name="Friend", force=player.force, gui={screen=gui_root(), top=gui_root(), left=gui_root()}, print=function() end }
+    local get = game.get_player
+    game.get_player=function(i) if i==2 then return p2 end return player end
+    local ed1 = storage.editing[1]
+    storage.editing[2] = { design_id=ed1.design_id, tier=ed1.tier }
+    local function run_button(p)
+      local found
+      for _,c in ipairs(p.gui.top.children) do if c.valid and c.tags and c.tags.bpd=="test_run" then found=c end end
+      return found
+    end
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    local b2 = run_button(p2)
+    check(b2 and b2.toggled==false, "the other player's play button shows the run stopped")
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    b2 = run_button(p2)
+    check(b2 and b2.toggled==true, "the other player's play button shows the run started")
+    storage.editing[2] = nil
+    game.get_player = get
+  end
+
   -- saving: fixtures become display panels, the design's own loader stays
   handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
   check(td.tiers[1].running==true, "saving in place keeps the test running")

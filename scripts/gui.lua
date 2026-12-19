@@ -759,6 +759,8 @@ editor.on_change = function(player)
   destroy(player.gui.screen[CONFIRM])
   M.refresh_bar(player)
 end
+-- Another player changed shared state (test run, saved version, tiers): redraw the bar only, keep any open dialog.
+editor.on_bar_change = function(player) M.refresh_bar(player) end
 
 ---------------------------------------------------------------------------------------------------
 -- Actions
@@ -925,7 +927,6 @@ function M.on_click(event)
     editor.new_tier(player)
   elseif action == "test_run" then
     editor.toggle_test(player)
-    M.refresh_bar(player)
   elseif action == "test_clear" then
     editor.clear_test_items(player)
     M.refresh_rates(player)
