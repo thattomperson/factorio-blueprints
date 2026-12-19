@@ -155,7 +155,7 @@ game.delete_surface=function(s) if type(s)=="string" then s=surfaces[s] end s.va
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 gui_added={}
-local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, caption=p.caption, toggled=p.toggled, style={}, children={}, valid=true} gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, caption=p.caption, toggled=p.toggled, style={}, children={}, valid=true} gui_added[#gui_added+1]=el root.children[#root.children+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
@@ -882,6 +882,28 @@ do
   handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
   check(td.tiers[1].running==nil and belt.disabled_by_script==true and src.disabled_by_script==true, "stopping disables everything again")
   handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+
+  -- a second player on the same cell sees the run state change without touching anything
+  do
+    local p2 = { index=2, valid=true, name="Friend", force=player.force, gui={screen=gui_root(), top=gui_root()}, print=function() end }
+    local get = game.get_player
+    game.get_player=function(i) if i==2 then return p2 end return player end
+    local ed1 = storage.editing[1]
+    storage.editing[2] = { design_id=ed1.design_id, tier=ed1.tier }
+    local function run_button(p)
+      local found
+      for _,c in ipairs(p.gui.top.children) do if c.valid and c.tags and c.tags.bpd=="test_run" then found=c end end
+      return found
+    end
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    local b2 = run_button(p2)
+    check(b2 and b2.toggled==false, "the other player's play button shows the run stopped")
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    b2 = run_button(p2)
+    check(b2 and b2.toggled==true, "the other player's play button shows the run started")
+    storage.editing[2] = nil
+    game.get_player = get
+  end
 
   -- saving: fixtures become display panels, the design's own loader stays
   handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
