@@ -11,14 +11,12 @@ local designs = require("scripts.designs")
 local instances = require("scripts.instances")
 local testing = require("scripts.testing")
 local rates = require("scripts.rates")
-local params = require("scripts.params")
 
 local M = {}
 
 function M.init()
   storage.editing = storage.editing or {}
   storage.transitioning = storage.transitioning or {}
-  storage.param_edits = storage.param_edits or {}   -- [player_index] = { design_id, tier, inventory }
 end
 
 -- Set by the GUI module; called whenever a player enters or leaves the designer.
@@ -105,7 +103,6 @@ function M.enter(player, design, tier)
   tier = tier or 1
   local current = storage.editing[player.index]
   if current then
-    M.end_parameters(player)
     -- Switching cells while already on the designer: save the current one, stay in remote view.
     local cur_design = designs.get(current.design_id)
     if cur_design then designs.save(cur_design, current.tier, player.force) end
@@ -136,7 +133,6 @@ end
 function M.leave(player, opts)
   local ed = storage.editing[player.index]
   if not ed then return end
-  M.end_parameters(player)   -- before the save, so a changed parametrisation is in it
   storage.editing[player.index] = nil
 
   local design = designs.get(ed.design_id)
@@ -231,7 +227,6 @@ end
 function M.save_in_place(player)
   local ed = storage.editing[player.index]
   if not ed then return end
-  M.check_parameters(player)
   local design = designs.get(ed.design_id)
   if not design then return end
   local saved, changed = designs.save(design, ed.tier, player.force)
@@ -242,79 +237,12 @@ function M.save_in_place(player)
   end
 end
 
--- Blueprint parameters: save the tier and open its blueprint in the game's own blueprint window, where the
--- player sets up the parametrisation (names, which things and numbers are parameters, ingredient-of,
--- formulas). When that window closes, the edited blueprint becomes the tier (designs.adopt_parameters).
-function M.open_parameters(player)
-  local ed = storage.editing[player.index]
-  local design = ed and designs.get(ed.design_id)
-  if not design then return end
-  M.end_parameters(player)
-  local saved = designs.save(design, ed.tier, player.force)
-  local cell = design.tiers[ed.tier]
-  if not (saved and cell.export) then
-    player.print({ "bpd.saved-empty", design.name })
-    return
-  end
-  sync(design.id)
-  local edit = storage.param_edits[player.index]
-  if not (edit and edit.inventory and edit.inventory.valid) then
-    edit = { inventory = game.create_inventory(1) }
-  end
-  edit.design_id, edit.tier, edit.taken = design.id, ed.tier, nil
-  storage.param_edits[player.index] = edit
-  local stack = edit.inventory[1]
-  stack.clear()
-  if stack.import_stack(cell.export) ~= 0 then
-    stack.clear()
-    return
-  end
-  player.opened = stack
-end
-
--- Take the parametrisation from the blueprint opened by open_parameters, if the player changed it. Runs when
--- any of their windows closes (the parametrisation window is a window of its own, opened over the blueprint's)
--- and before their tier is saved. The blueprint is kept until the next open_parameters or leaving the designer,
--- so it is never emptied while the game's windows still show it.
-function M.check_parameters(player)
-  local edit = storage.param_edits[player.index]
-  if not (edit and edit.design_id and edit.inventory and edit.inventory.valid) then return end
-  local stack = edit.inventory[1]
-  local design = designs.get(edit.design_id)
-  if not (design and design.tiers[edit.tier] and stack.valid_for_read and stack.is_blueprint_setup()) then return end
-  local held = params.read(stack)
-  local digest = held and params.digest(held)
-  if not digest or digest == edit.taken then return end
-  local _, _, _, tags = designs.identify(stack)
-  local adopted = designs.adopt_parameters(player, design, edit.tier, stack, tags)
-  edit.taken = digest
-  if adopted then
-    player.print({ "bpd.params-" .. adopted, design.name, edit.tier })
-    sync(design.id)
-  end
-end
-
-function M.on_parameters_closed(event)
-  local player = game.get_player(event.player_index)
-  if player then M.check_parameters(player) end
-end
-
-function M.end_parameters(player)
-  M.check_parameters(player)
-  local edit = storage.param_edits[player.index]
-  if edit then
-    edit.design_id, edit.tier, edit.taken = nil, nil, nil
-    if edit.inventory and edit.inventory.valid then edit.inventory[1].clear() end
-  end
-end
-
 -- The player left the designer by themselves (Escape, switched surface, map view...): auto-save.
 -- Switching (in remote view) to another cell's surface saves the old cell and edits that one instead.
 function M.check_left(player)
   if storage.transitioning[player.index] then return end
   local ed = storage.editing[player.index]
   if not ed or on_designer(player) then return end
-  M.end_parameters(player)
   local cell = viewed_cell(player)
   local design = cell and designs.get(cell.design_id)
   if design and design.tiers[cell.tier] == cell then

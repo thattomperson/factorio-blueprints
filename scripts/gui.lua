@@ -23,6 +23,7 @@ local surf = require("scripts.surface")
 local testing = require("scripts.testing")
 local forces = require("scripts.forces")
 local rates = require("scripts.rates")
+local params_gui = require("scripts.params_gui")
 
 local M = {}
 
@@ -1129,6 +1130,7 @@ end
 function M.on_click(event)
   local tags = event.element.tags
   if not (tags and tags.bpd) then return end
+  if params_gui.on_click(event) then return end
   local player = game.get_player(event.player_index)
   local u = ui(player)
   local action = tags.bpd
@@ -1221,7 +1223,12 @@ function M.on_click(event)
   elseif action == "save_return" then
     editor.leave(player, { save = true })
   elseif action == "parameters" then
-    editor.open_parameters(player)
+    local ed = storage.editing[player.index]
+    local design = ed and designs.get(ed.design_id)
+    if design then
+      designs.save(design, ed.tier, player.force)   -- so the list matches what is on the designer
+      params_gui.open(player, design, ed.tier)
+    end
   elseif action == "toggle_research" then
     editor.toggle_research(player)
   elseif action == "new_tier" then
@@ -1322,6 +1329,7 @@ function M.on_checked_state_changed(event)
   local el = event.element
   local tags = el.tags
   if not (tags and tags.bpd) then return end
+  if params_gui.on_checked_state_changed(event) then return end
   local c = ui(game.get_player(event.player_index)).copies
   if not c then return end
   if tags.bpd == "select_copy" then
@@ -1342,6 +1350,7 @@ function M.on_selection_state_changed(event)
   local el = event.element
   local tags = el.tags
   if not (tags and tags.bpd) then return end
+  if params_gui.on_selection_state_changed(event) then return end
   local player = game.get_player(event.player_index)
   local u = ui(player)
   if tags.bpd == "design_folder" or tags.bpd == "folder_parent" then
@@ -1379,6 +1388,7 @@ end
 function M.on_text_changed(event)
   local tags = event.element.tags
   if not (tags and tags.bpd) then return end
+  if params_gui.on_text_changed(event) then return end
   local player = game.get_player(event.player_index)
   if tags.bpd == "rename" then
     local design = designs.get(tags.design)
@@ -1409,7 +1419,16 @@ function M.forget_locations(event)
   if u then u.locations = nil end
 end
 
+-- Redraw the editing bar of everyone on a design whose parameters changed (the button shows how many).
+params_gui.on_saved = function(design_id)
+  for index, ed in pairs(storage.editing) do
+    local player = game.get_player(index)
+    if ed.design_id == design_id and player and player.valid then M.refresh_bar(player) end
+  end
+end
+
 function M.on_closed(event)
+  params_gui.on_closed(event)
   local el = event.element
   if el and el.valid and (el.name == WINDOW or el.name == COPIES or el.name == CONFIRM or el.name == CONFIRM_DESIGN) then
     el.destroy()

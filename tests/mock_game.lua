@@ -180,6 +180,7 @@ game.delete_surface=function(s) if type(s)=="string" then s=surfaces[s] end s.va
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 gui_added={}
+helpers = { is_valid_sprite_path = function() return true end }
 local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, type=p.type, player_index=1, tags=p.tags, caption=p.caption, tooltip=p.tooltip, toggled=p.toggled, style={column_alignments={}}, children={}, valid=true}
     if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
@@ -1344,5 +1345,27 @@ do
   local imported = DS.import(player, bpstack, "Red copy")
   local ik = I.children(imported.id, 1)
   check(#ik==1 and ik[1].design==green.id and ik[1].version==1, "importing an outer blueprint keeps the nested copy")
+end
+-- The parametrisation window opens from the editing bar, edits a draft and saves it with the tier.
+do
+  local PG = require("scripts.params_gui")
+  local d = require("scripts.designs").create("Params", player.force)
+  click({bpd="edit", design=d.id, tier=1})
+  click({bpd="parameters"})
+  local w = player.gui.screen[PG.WINDOW]
+  check(w and w.valid, "the parametrisation window opens from the editing bar")
+  local u = storage.ui[1]
+  u.param_draft.list = { { type="id", id="parameter-0", name="" }, { type="number", number="60", name="" } }
+  PG.refresh(player)
+  handlers.on_gui_text_changed({player_index=1, element={tags={bpd="param_name", i=1}, text="Product"}})
+  handlers.on_gui_checked_state_changed({player_index=1, element={tags={bpd="param_flag", i=2}, state=false}})
+  click({bpd="param_move", i=2, d=-1})
+  check(u.param_draft.list[1].type=="number" and u.param_draft.list[1]["not-parametrised"] and u.param_draft.list[2].name=="Product", "names, ticks and order are edited in the draft")
+  handlers.on_gui_text_changed({player_index=1, element={tags={bpd="param_new_number"}, text="8000"}})
+  click({bpd="param_add_number"})
+  check(#u.param_draft.list==3 and u.param_draft.list[3].number=="8000", "a number parameter can be added")
+  click({bpd="param_save"})
+  check(not (player.gui.screen[PG.WINDOW] and player.gui.screen[PG.WINDOW].valid) and u.param_draft==nil, "Save closes the window")
+  require("scripts.editor").leave(player, {save=false})
 end
 print("all passed")
