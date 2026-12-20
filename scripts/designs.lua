@@ -327,6 +327,15 @@ local function infrastructure(e)
     or e.name == testing.POWER or e.type == "character"
 end
 
+-- Clear a cell (everything but the mod's own things) and build a blueprint into it.
+local function rebuild(player, design, tier, blueprint)
+  local surface = surf.prepare_cell(design.tiers[tier], design, player.force)
+  for _, e in pairs(surface.find_entities_filtered({})) do
+    if e.valid and not infrastructure(e) then e.destroy() end
+  end
+  build_into(player, design, tier, blueprint)
+end
+
 -- A player changed the parametrisation of one of this design's blueprints in the game's blueprint window
 -- (which also swaps things for placeholders in its entities) and brought it back to the mod. Take the edited
 -- blueprint as the new content of its tier. `tags` are its marker's tags.
@@ -341,11 +350,7 @@ function M.adopt_parameters(player, design, tier, blueprint, tags)
   if params.digest(held) == ph then return nil end
   if (tags and tags.bpd_version) ~= cell.version then return "old" end
 
-  local surface = surf.prepare_cell(cell, design, player.force)
-  for _, e in pairs(surface.find_entities_filtered({})) do
-    if e.valid and not infrastructure(e) then e.destroy() end
-  end
-  build_into(player, design, tier, blueprint)
+  rebuild(player, design, tier, blueprint)
   cell.parameters = (#held > 0) and held or nil
   M.save(design, tier, player.force)
   return "adopted"
@@ -548,12 +553,6 @@ function M.write_parameters(stack, cell, partial)
   local text = params.decode(stack.export_stack())
   if not text then return nil end   -- unreadable: keep what we have
   local list = params.complete(cell.parameters, params.used(text))
-  if not partial then
-    cell.parameters = (#list > 0) and list or nil
-    cell.parameter_sets = cell.parameter_sets or {}
-    cell.parameter_sets[cell.version] = cell.parameters
-  end
-  if #list == 0 then return nil end
 
   local function fail(why)
     log("blueprint-designer: could not save the blueprint parameters: " .. why)
@@ -562,14 +561,23 @@ function M.write_parameters(stack, cell, partial)
       game.print({ "bpd.params-write-failed", why })
     end
   end
-  local ok, why = params.write(stack, list)
-  if not ok then fail(why) return nil end
-  local back = params.read(stack)
-  if not params.keeps_names(back, list) then
-    fail("the game dropped the names: " .. serpent.line(back or {}, { comment = false }))
+  if #list > 0 then
+    local ok, why = params.write(stack, list)
+    if not ok then fail(why) return nil end
   end
-  local ph = params.digest(back or list)
-  ok, why = params.write(stack, nil, function(t) return (t:gsub('"bpd_ph"%s*:%s*0([,}])', '"bpd_ph":' .. ph .. "%1", 1)) end)
+  -- The list as the blueprint now holds it: the game's own rows with ours laid over them.
+  local back = params.read(stack) or list
+  if #list > 0 and not params.keeps_names(back, list) then
+    fail("the game dropped the names: " .. serpent.line(back, { comment = false }))
+  end
+  if not partial then
+    cell.parameters = (#back > 0) and back or nil
+    cell.parameter_sets = cell.parameter_sets or {}
+    cell.parameter_sets[cell.version] = cell.parameters
+  end
+  if #back == 0 then return nil end
+  local ph = params.digest(back)
+  local ok, why = params.write(stack, nil, function(t) return (t:gsub('"bpd_ph"%s*:%s*0([,}])', '"bpd_ph":' .. ph .. "%1", 1)) end)
   if not ok then fail(why) return nil end
   return ph
 end

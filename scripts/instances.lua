@@ -191,13 +191,15 @@ local function register(ghost, tags, design, tier, player_index)
   script.register_on_object_destroyed(marker)
   refresh_label(inst)
   -- The rest of the placement is built in the same tick, after the marker: read its parameter values then.
-  local snap = design.tiers[tier].snapshots and design.tiers[tier].snapshots[inst.version]
+  local cell = design.tiers[tier]
+  local snap = cell.snapshots and cell.snapshots[inst.version]
+  local list = cell.parameter_sets and cell.parameter_sets[inst.version] or cell.parameters
+  local scan = params.asks(list)
   for _, e in pairs(snap or {}) do
-    if params.uses_placeholder(e) then
-      storage.param_scans[inst.id] = game.tick + 1
-      break
-    end
+    if scan then break end
+    scan = params.uses_placeholder(e)
   end
+  if scan then storage.param_scans[inst.id] = game.tick + 1 end
   return inst
 end
 

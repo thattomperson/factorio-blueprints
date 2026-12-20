@@ -60,4 +60,28 @@ local text = params.decode(tagged.export_stack())
 check(text:find('"bpd_ph":12345', 1, true) and #params.read(tagged) == 3, "the tag is patched and the list kept")
 check(params.keeps_names(params.read(tagged), list), "names are kept")
 check(not params.keeps_names({ { type = "id", id = "parameter-0" } }, list), "a lost name is noticed")
+-- The game keeps its own list in every blueprint: ours is merged into it, never added as a second one.
+local gamebp = stack_of('{"blueprint":{"icons":[],"entities":[{"entity_number":1,"name":"programmable-speaker","position":{"x":0.5,"y":0.5},' ..
+  '"parameters":{"playback_volume":1},"alert_parameters":{"show_alert":false}},{"entity_number":2,"name":"constant-combinator","position":{"x":1.5,"y":0.5},' ..
+  '"control_behavior":{"sections":{"sections":[{"index":1,"filters":[{"index":1,"name":"copper-plate","count":48}]}]}}}],' ..
+  '"parameters":[{"type":"id","id":"copper-plate","parameter":false},{"type":"number","number":"48","not-parametrised":true}],"item":"blueprint"}}')
+local a, b = params.list_span(params.decode(gamebp.export_stack()))
+check(a and params.decode(gamebp.export_stack()):sub(a, a + 13) == '[{"type":"id",', "the blueprint's own list is found, not a speaker's parameters")
+local ours = { { type = "number", number = "48", name = "Amount" }, { type = "id", id = "copper-plate", name = "Plate", parameter = true } }
+check(params.write(gamebp, ours), "our settings are written into the game's list")
+local merged = params.read(gamebp)
+local text2 = params.decode(gamebp.export_stack())
+local _, count = text2:gsub('"parameters":%[', "")
+check(count == 1, "there is still only one list")
+check(#merged == 2 and merged[1].name == "Amount" and merged[1]["not-parametrised"] == nil and merged[2].name == "Plate" and merged[2].parameter == true,
+  "with our names, ticks and order laid over the game's rows")
+check(params.keeps_names(merged, ours), "and the names are kept")
+
+-- A copy of a design with a real thing ticked as a parameter: its value is learnt and put back.
+local list2 = { { type = "id", id = "copper-plate", parameter = true } }
+local snap2 = { name = "inserter", position = { x = 0, y = 0 }, filters = { { index = 1, name = "copper-plate" } } }
+local real2 = { name = "inserter", position = { x = 5, y = 5 }, filters = { { index = 1, name = "iron-plate" } } }
+local found2 = params.learn(snap2, real2, list2, { ids = {}, numbers = {} })
+check(found2.ids["copper-plate"] == "iron-plate", "a ticked thing's value is learnt from the copy")
+check(params.resolve(snap2, found2).filters[1].name == "iron-plate", "and put back into updates")
 print("params passed")
