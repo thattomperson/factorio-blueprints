@@ -77,9 +77,10 @@ local function index_of(id) return tonumber(id:match("(%d+)$")) end
 function M.complete(list, used)
   local out, listed = {}, {}
   for _, p in ipairs(list or {}) do
-    if p.type == "id" and M.is_placeholder(p.id) then
-      if used[p.id] and not listed[p.id] then
-        listed[p.id] = true
+    local id = M.id_name(p)
+    if p.type == "id" and M.is_placeholder(id) then
+      if used[id] and not listed[id] then
+        listed[id] = true
         out[#out + 1] = p
       end
     else
@@ -95,8 +96,116 @@ function M.complete(list, used)
   return out
 end
 
--- Write `list` into a freshly captured blueprint held by an item stack (one that has no list yet, as
--- create_blueprint makes them). `patch(text)`, if given, may change the rest of the JSON in the same go.
+-- Where the blueprint's own "parameters" list is in its JSON text: the start and end of the array (the
+-- positions of "[" and "]"), or nil. Only the list of the blueprint object itself counts, not an entity's.
+local function list_span(text)
+  local depth, i, n = 0, 1, #text
+  local last_key
+  while i <= n do
+    local c = text:sub(i, i)
+    if c == '"' then
+      local j = i + 1
+      while j <= n do
+        local d = text:sub(j, j)
+        if d == "\\" then j = j + 2
+        elseif d == '"' then break
+        else j = j + 1 end
+      end
+      last_key = text:sub(i + 1, j - 1)
+      i = j + 1
+    elseif c == "{" or c == "[" then
+      if c == "[" and depth == 2 and last_key == "parameters" then
+        -- find the matching "]"
+        local level, j = 0, i
+        while j <= n do
+          local d = text:sub(j, j)
+          if d == '"' then
+            j = j + 1
+            while j <= n and text:sub(j, j) ~= '"' do
+              if text:sub(j, j) == "\\" then j = j + 1 end
+              j = j + 1
+            end
+          elseif d == "[" or d == "{" then level = level + 1
+          elseif d == "]" or d == "}" then
+            level = level - 1
+            if level == 0 then return i, j end
+          end
+          j = j + 1
+        end
+        return nil
+      end
+      depth = depth + 1
+      last_key = nil
+      i = i + 1
+    elseif c == "}" or c == "]" then
+      depth = depth - 1
+      i = i + 1
+    elseif c == ":" then
+      i = i + 1
+    else
+      if c == "," then last_key = nil end
+      i = i + 1
+    end
+  end
+  return nil
+end
+M.list_span = list_span
+
+-- What identifies an entry: its id (a placeholder or a real thing) or its number.
+function M.key(p)
+  if p.type == "number" then return "#" .. tostring(tonumber(p.number) or p.number) end
+  local id = p.id
+  if type(id) == "table" then return (id.type or "item") .. ":" .. tostring(id.name) end
+  return tostring(id)
+end
+
+-- The name of the thing an id entry stands for (nil for a number entry).
+function M.id_name(p)
+  if type(p.id) == "table" then return p.id.name end
+  return p.id
+end
+
+local SETTINGS = { "name", "parameter", "quality-condition", "ingredient-of", "variable", "formula", "dependent",
+  "not-parametrised" }
+
+-- The game's own list for a blueprint (one entry for every thing and number it can parametrise) with the
+-- player's settings from `ours` laid over it. Rows keep our order where we have them; the game's other rows
+-- follow in its order. Our rows the game doesn't list (nothing uses them any more) are dropped, unless the game
+-- listed nothing at all.
+function M.merge(game, ours)
+  if M.none(game) then return ours or {} end
+  local by_key = {}
+  for _, p in ipairs(game) do by_key[M.key(p)] = p end
+  local out, done = {}, {}
+  local function take(base, over)
+    local e = deepcopy(base)
+    if over then
+      for _, f in ipairs(SETTINGS) do e[f] = over[f] end
+      if e.parameter == nil and base.parameter ~= nil and over.type == "id" and over.parameter == nil then
+        e.parameter = base.parameter
+      end
+    end
+    out[#out + 1] = e
+  end
+  for _, p in ipairs(ours or {}) do
+    local k = M.key(p)
+    if by_key[k] and not done[k] then
+      done[k] = true
+      take(by_key[k], p)
+    end
+  end
+  for _, p in ipairs(game) do
+    local k = M.key(p)
+    if not done[k] then
+      done[k] = true
+      take(p)
+    end
+  end
+  return out
+end
+
+-- Write `list` into a blueprint held by an item stack, merged into the list the game already keeps in it
+-- (M.merge). `patch(text)`, if given, may change the rest of the JSON in the same go.
 -- Returns true, or false and why not (for the log).
 function M.write(stack, list, patch)
   if M.none(list) and not patch then return true end
@@ -104,17 +213,31 @@ function M.write(stack, list, patch)
   local text = M.decode(export)
   if not text then return false, "could not decode the blueprint" end
   if not M.none(list) then
-    local ok, json = pcall(helpers.table_to_json, list)
-    if not (ok and type(json) == "string") then return false, "could not encode the list: " .. tostring(json) end
-    local n
-    text, n = text:gsub('^(%s*{%s*"blueprint"%s*:%s*{)', function(h) return h .. '"parameters":' .. json .. "," end, 1)
-    if n ~= 1 then return false, "unexpected blueprint JSON: " .. text:sub(1, 40) end
+    local a, b = list_span(text)
+    local game
+    if a then
+      local ok, t = pcall(helpers.json_to_table, text:sub(a, b))
+      if ok and type(t) == "table" then game = t end
+    end
+    local merged = M.merge(game, list)
+    local ok, json = pcall(helpers.table_to_json, merged)
+    if not (ok and type(json) == "string" and json:sub(1, 1) == "[") then
+      return false, "could not encode the list: " .. tostring(json)
+    end
+    if a then
+      text = text:sub(1, a - 1) .. json .. text:sub(b + 1)
+    else
+      local n
+      text, n = text:gsub('^(%s*{%s*"blueprint"%s*:%s*{)', function(h) return h .. '"parameters":' .. json .. "," end, 1)
+      if n ~= 1 then return false, "unexpected blueprint JSON: " .. text:sub(1, 40) end
+    end
   end
   if patch then text = patch(text) end
   local new = encode(text)
   if not new then return false, "could not encode the blueprint" end
   local result = stack.import_stack(new)
   if result == 1 or not stack.is_blueprint_setup() then
+    log("blueprint-designer: the game refused this blueprint JSON: " .. text)
     stack.import_stack(export)   -- put the blueprint back as it was
     return false, "the game refused the blueprint (" .. tostring(result) .. ")"
   end
@@ -124,13 +247,10 @@ end
 -- Does a blueprint's list (as read back) keep every name of `list`?
 function M.keeps_names(read_back, list)
   local names = {}
-  for _, p in ipairs(read_back or {}) do
-    local key = p.type == "number" and ("#" .. tostring(p.number)) or tostring(p.id)
-    names[key] = p.name or ""
-  end
+  for _, p in ipairs(read_back or {}) do names[M.key(p)] = p.name or "" end
   for _, p in ipairs(list or {}) do
-    local key = p.type == "number" and ("#" .. tostring(p.number)) or tostring(p.id)
-    if (p.name or "") ~= "" and names[key] ~= p.name then return false end
+    local k = M.key(p)
+    if (p.name or "") ~= "" and names[k] ~= nil and names[k] ~= p.name then return false end
   end
   return true
 end
@@ -169,18 +289,40 @@ end
 -- record what each placeholder (and parametrised number) became. Adds to `found` = { ids = {}, numbers = {} }.
 function M.learn(snap, real, list, found)
   local nums = numbers_of(list)
-  local function walk(a, b, key, ids_only)
+  local things = M.parametrised_things(list)
+  local function walk(a, b, key, ids_only, top)
     if type(a) == "table" then
       if type(b) ~= "table" or key == "position" or key == "wires" or key == "tags" then return end
-      for k, v in pairs(a) do walk(v, b[k], k, ids_only or STRUCTURAL[key]) end
+      for k, v in pairs(a) do walk(v, b[k], k, ids_only or STRUCTURAL[key], a == snap) end
     elseif M.is_placeholder(a) then
       if type(b) == "string" and not M.is_placeholder(b) and not found.ids[a] then found.ids[a] = b end
+    elseif type(a) == "string" and things[a] and not (top and key == "name") then
+      if type(b) == "string" and found.ids[a] == nil then found.ids[a] = b end
     elseif type(a) == "number" and nums[a] and not ids_only and not STRUCTURAL[key] then
       if type(b) == "number" and found.numbers[a] == nil then found.numbers[a] = b end
     end
   end
   walk(snap, real)
   return found
+end
+
+-- Real things (not placeholders) that a list makes parameters: { [name] = true }.
+function M.parametrised_things(list)
+  local set = {}
+  for _, p in ipairs(list or {}) do
+    local id = M.id_name(p)
+    if p.type == "id" and p.parameter ~= false and id and not M.is_placeholder(id) then set[id] = true end
+  end
+  return set
+end
+
+-- Does a list ask for anything when placing (beyond placeholders, which uses_placeholder finds)?
+function M.asks(list)
+  for _, p in ipairs(list or {}) do
+    if p.type == "number" and not p["not-parametrised"] then return true end
+    if p.type == "id" and p.parameter ~= false then return true end
+  end
+  return false
 end
 
 -- Does a snapshot entity use any placeholder?
@@ -205,18 +347,20 @@ function M.resolve(e, values)
   local numbers = values and values.numbers or {}
   local out = deepcopy(e)
   local missing
-  local function walk(t, ids_only)
+  local function walk(t, ids_only, top)
     for k, v in pairs(t) do
       if type(v) == "table" then
-        if k ~= "position" and k ~= "wires" and k ~= "tags" then walk(v, ids_only or STRUCTURAL[k]) end
+        if k ~= "position" and k ~= "wires" and k ~= "tags" then walk(v, ids_only or STRUCTURAL[k], false) end
       elseif M.is_placeholder(v) then
         if ids[v] then t[k] = ids[v] else missing = missing or v end
+      elseif type(v) == "string" and ids[v] and not (top and k == "name") then
+        t[k] = ids[v]
       elseif type(v) == "number" and numbers[v] ~= nil and not ids_only and not STRUCTURAL[k] then
         t[k] = numbers[v]
       end
     end
   end
-  walk(out)
+  walk(out, false, true)
   if missing then return nil, missing end
   return out
 end
