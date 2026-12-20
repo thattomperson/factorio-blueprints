@@ -17,6 +17,7 @@ local M = {}
 function M.init()
   storage.editing = storage.editing or {}
   storage.transitioning = storage.transitioning or {}
+  storage.param_edits = storage.param_edits or {}   -- [player_index] = { design_id, tier, inventory }
 end
 
 -- Set by the GUI module; called whenever a player enters or leaves the designer.
@@ -34,6 +35,30 @@ local function sync(design_id)
       if p and p.valid then M.on_bar_change(p) end
     end
   end
+end
+
+-- A copy nested in a design changed and the design was saved: refresh its editors' bars.
+instances.on_outer_saved = function(design) sync(design.id) end
+
+-- After saving a design: tell the player which designs it is nested in, if their copies are now behind.
+local function tell_users(player, design, tier)
+  local behind = {}
+  for _, use in pairs(instances.used_in(design.id)) do
+    for _, inst in pairs(instances.children(use.design.id, use.tier)) do
+      if inst.design == design.id and inst.tier == tier and instances.is_outdated(inst) then
+        behind[#behind + 1] = { "bpd.design-tier", use.design.name, use.tier }
+        break
+      end
+    end
+  end
+  if #behind == 0 then return end
+  local names = { "" }
+  for i, n in ipairs(behind) do
+    if i > 1 then names[#names + 1] = ", " end
+    if #names > 18 then names[#names + 1] = "..." break end
+    names[#names + 1] = n
+  end
+  player.print({ "bpd.nested-outdated", design.name, names })
 end
 
 function M.is_editing(player)
@@ -127,6 +152,7 @@ function M.leave(player, opts)
 
   if design and saved then
     player.print({ changed and "bpd.saved" or "bpd.saved-unchanged", design.name, ed.tier, design.tiers[ed.tier].version })
+    if changed then tell_users(player, design, ed.tier) end
   elseif design and opts.save and not saved then
     player.print({ "bpd.saved-empty", design.name })
   end
@@ -207,8 +233,58 @@ function M.save_in_place(player)
   local saved, changed = designs.save(design, ed.tier, player.force)
   if saved then
     player.print({ changed and "bpd.saved" or "bpd.saved-unchanged", design.name, ed.tier, design.tiers[ed.tier].version })
+    if changed then tell_users(player, design, ed.tier) end
     sync(design.id)
   end
+end
+
+-- Blueprint parameters: save the tier and open its blueprint in the game's own blueprint window, where the
+-- player sets up the parametrisation (names, which things and numbers are parameters, ingredient-of,
+-- formulas). When that window closes, the edited blueprint becomes the tier (designs.adopt_parameters).
+function M.open_parameters(player)
+  local ed = storage.editing[player.index]
+  local design = ed and designs.get(ed.design_id)
+  if not design then return end
+  local saved = designs.save(design, ed.tier, player.force)
+  local cell = design.tiers[ed.tier]
+  if not (saved and cell.export) then
+    player.print({ "bpd.saved-empty", design.name })
+    return
+  end
+  sync(design.id)
+  local edit = storage.param_edits[player.index]
+  if not (edit and edit.inventory and edit.inventory.valid) then
+    edit = { inventory = game.create_inventory(1) }
+  end
+  edit.design_id, edit.tier = design.id, ed.tier
+  storage.param_edits[player.index] = edit
+  local stack = edit.inventory[1]
+  stack.clear()
+  if stack.import_stack(cell.export) ~= 0 then
+    stack.clear()
+    return
+  end
+  player.opened = stack
+end
+
+function M.on_parameters_closed(event)
+  if event.gui_type ~= defines.gui_type.item then return end
+  local edit = storage.param_edits[event.player_index]
+  if not (edit and edit.design_id and edit.inventory and edit.inventory.valid) then return end
+  local stack = edit.inventory[1]
+  local design_id, tier = edit.design_id, edit.tier
+  edit.design_id, edit.tier = nil, nil
+  local player = game.get_player(event.player_index)
+  local design = designs.get(design_id)
+  if player and design and design.tiers[tier] and stack.valid_for_read and stack.is_blueprint_setup() then
+    local _, _, _, tags = designs.identify(stack)
+    local adopted = designs.adopt_parameters(player, design, tier, stack, tags)
+    if adopted then
+      player.print({ "bpd.params-" .. adopted, design.name, tier })
+      sync(design.id)
+    end
+  end
+  stack.clear()
 end
 
 -- The player left the designer by themselves (Escape, switched surface, map view...): auto-save.
@@ -254,7 +330,7 @@ function M.on_built(event)
   end
   forces.adopt(entity)
   if entity.type == "entity-ghost" or entity.type == "tile-ghost" then
-    entity = designs.instant_revive(entity)
+    entity = designs.instant_revive(entity, event.tags, event.player_index)
   elseif entity.name ~= designs.MARKER then
     entity.disabled_by_script = not testing.is_running(entity.surface)
   end
@@ -308,7 +384,9 @@ end
 function M.on_marked_for_deconstruction(event)
   local entity = event.entity
   if not is_designer(entity) then return end
-  if entity.name == designs.MARKER or entity.name == "bpd-editor-radar" then
+  local cell = surf.cell_of(entity.surface)
+  if (entity.name == designs.MARKER and not storage.instances[entity.unit_number])
+    or entity.name == "bpd-editor-radar" or (cell and entity == cell.marker) then
     entity.cancel_deconstruction(entity.force)
     return
   end

@@ -91,7 +91,9 @@ function M.is_empty(plan)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Applying at a placed copy. `ctx` = { surface, force, origin, t, player?, scratch = LuaItemStack }
+-- Applying at a placed copy. `ctx` = { surface, force, origin, t, player?, scratch = LuaItemStack, resolve? }
+-- ctx.resolve(e) puts a copy's own values into a snapshot entity that uses blueprint parameters: it returns
+-- the entity to build, or nil if the copy has no value for one of them (then nothing is built there).
 
 local function find_at(ctx, name, world)
   local area = { { world.x - 0.1, world.y - 0.1 }, { world.x + 0.1, world.y + 0.1 } }
@@ -113,8 +115,18 @@ local function remove_entity(ctx, e)
 end
 
 -- Place one snapshot entity as a ghost (or paste its settings onto a matching entity already there).
+-- Returns false if it was skipped for an unknown parameter value (counted in ctx.unresolved).
 local function build_one(ctx, snap, mode)
-  local e = deepcopy(snap)
+  local e
+  if ctx.resolve then
+    e = ctx.resolve(snap)
+    if not e then
+      ctx.unresolved = (ctx.unresolved or 0) + 1
+      return false
+    end
+  else
+    e = deepcopy(snap)
+  end
   e.entity_number = 1
   e.position = { x = 0, y = 0 }
   e.wires = nil
@@ -132,6 +144,7 @@ local function build_one(ctx, snap, mode)
     by_player = ctx.player,
     raise_built = ctx.player == nil,
   })
+  return true
 end
 
 local function can_fast_replace(from_name, to_name)
@@ -480,6 +493,33 @@ function M.force_match(ctx, snapshot, keep, tiles)
   end
   M.force_match_tiles(ctx, tiles, area, counts)
   return counts
+end
+
+---------------------------------------------------------------------------------------------------
+-- Drift: how many of a snapshot's entities are missing at a copy, or turned, or set to another recipe.
+-- Ghosts count as there (they are on their way). Entities that can't turn are not compared by direction.
+
+local function recipe_of(e)
+  if e.type == "entity-ghost" or not e.get_recipe then return nil end
+  local ok, recipe = pcall(e.get_recipe)
+  return ok and recipe and recipe.name or nil
+end
+
+function M.drift(ctx, snapshot)
+  local n = 0
+  for _, snap in pairs(snapshot) do
+    local e = find_at(ctx, snap.name, transform.world(ctx.t, ctx.origin, snap.position))
+    if not e then
+      n = n + 1
+    else
+      local proto = prototypes.entity[snap.name]
+      local turned = proto and proto.supports_direction
+        and (e.direction or 0) ~= transform.direction(ctx.t, snap.direction or 0)
+      local recipe = snap.recipe and e.type ~= "entity-ghost" and recipe_of(e) ~= snap.recipe
+      if turned or recipe then n = n + 1 end
+    end
+  end
+  return n
 end
 
 return M

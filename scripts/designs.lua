@@ -15,6 +15,8 @@
 --   snapshots,        -- { [version] = snapshot } for every saved version (old ones are diffed against)
 --   tiles,            -- normalised tile list of the latest version: { name, position = tile centre - marker }
 --   tile_snapshots,   -- { [version] = tiles } like snapshots (missing for versions saved before 0.2.6)
+--   parameters,       -- the blueprint parametrisation saved with it (see params.lua), nil if none
+--   parameter_sets,   -- { [version] = parameters } as last saved with each version
 --   saved_tick,       -- game.tick of the last save that changed the content
 --   design_id, surface_index,      -- the cell's own designer surface (see surface.lua)
 --   radar, marker     -- runtime objects on that surface
@@ -24,6 +26,7 @@ local surf = require("scripts.surface")
 local forces = require("scripts.forces")
 local deepcopy = require("scripts.copy")
 local testing = require("scripts.testing")
+local params = require("scripts.params")
 
 local M = {}
 
@@ -90,6 +93,7 @@ function M.new_tier(design, from_tier, force)
     create_build_effect_smoke = false,
   })
   cell.radar, cell.marker = nil, nil
+  cell.parameters = deepcopy(design.tiers[from_tier].parameters)
   surf.prepare_cell(cell, design, force)            -- re-find the cloned marker and radar
   testing.apply(design, tier)                       -- the copy starts stopped, even if the source was running
   return tier
@@ -113,11 +117,13 @@ end
 
 -- `origin` (optional) is the design origin's offset from the marker in the blueprint, set when the marker
 -- was moved inside the blueprint's contents (see contain_marker). Absent means the marker is the origin.
-function M.marker_tags(design, tier, version, origin)
+-- `ph` (optional) is the digest of the parametrisation saved with it (params.digest).
+function M.marker_tags(design, tier, version, origin, ph)
   local tags = { bpd_design = design.id, bpd_tier = tier, bpd_version = version, bpd_rev = M.rev(design) }
   if origin and (origin.x ~= 0 or origin.y ~= 0) then
     tags.bpd_ox, tags.bpd_oy = origin.x, origin.y
   end
+  tags.bpd_ph = ph
   return tags
 end
 
@@ -132,8 +138,9 @@ local function refresh_export(design, cell)
   local stack = M.scratch_blueprint()
   if stack.import_stack(cell.export) ~= 0 or not stack.is_blueprint_setup() then return end
   for i, e in pairs(stack.get_blueprint_entities() or {}) do
-    if e.name == M.MARKER then
-      stack.set_blueprint_entity_tags(i, M.marker_tags(design, cell.tier, cell.version, M.tag_origin(e.tags)))
+    if e.name == M.MARKER and not (e.tags and e.tags.bpd_nested) then
+      local ph = e.tags and e.tags.bpd_ph
+      stack.set_blueprint_entity_tags(i, M.marker_tags(design, cell.tier, cell.version, M.tag_origin(e.tags), ph))
       break
     end
   end
@@ -191,15 +198,16 @@ function M.readable_blueprint(player)
   return nil
 end
 
--- Returns design_id, tier from the marker inside a blueprint (or nil). tier is nil if it was deleted.
+-- Returns design_id, tier, version, marker tags from the marker inside a blueprint (or nil). tier is nil if
+-- it was deleted.
 function M.identify(blueprint)
   local entities = blueprint.get_blueprint_entities() or {}
   for _, e in pairs(entities) do
-    if e.name == M.MARKER and e.tags and e.tags.bpd_design then
+    if e.name == M.MARKER and e.tags and e.tags.bpd_design and not e.tags.bpd_nested then
       local id, tier = e.tags.bpd_design, e.tags.bpd_tier or 1
       local design = M.get(id)
       if design then tier = M.resolve_tier(design, tier, e.tags.bpd_rev) end
-      return id, tier, e.tags.bpd_version
+      return id, tier, e.tags.bpd_version, e.tags
     end
   end
   return nil
@@ -235,11 +243,18 @@ function M.settle(design, tier)
   testing.sweep(surface)   -- every test loader has its chest, and no chest outlives its loader
 end
 
+-- Set by instances.lua: a design marker was pasted onto a designer cell (`tags` = its blueprint tags, or nil
+-- to read them from the ghost). It may become a nested copy there; otherwise the ghost is destroyed.
+-- `import` is true while a blueprint is being imported as a new design (see build_into).
+function M.on_marker(ghost, tags, player_index, import) end
+
 -- Turn a ghost on the designer surface into a real (inert) entity, filling module requests.
-function M.instant_revive(ghost)
+-- `tags` and `player_index` come from the build event, when there is one.
+function M.instant_revive(ghost, tags, player_index)
   if ghost.type == "entity-ghost" and ghost.ghost_name == M.MARKER then
-    -- Only the mod places markers on the designer surface.
-    ghost.destroy()
+    -- The cell's own marker is placed by the mod; a pasted one is another design placed inside this one.
+    M.on_marker(ghost, tags, player_index, false)
+    if ghost.valid then ghost.destroy() end
     return nil
   end
   local running = testing.is_running(ghost.surface)
@@ -279,18 +294,59 @@ local function build_into(player, design, tier, blueprint)
     build_mode = defines.build_mode.forced,
     raise_built = false,
   })
+  -- The blueprint's own marker (from another save, or a copy of another design) is dropped; markers of
+  -- designs nested in it become nested copies in the new design.
+  for _, ghost in pairs(ghosts) do
+    if ghost.valid and ghost.type == "entity-ghost" and ghost.ghost_name == M.MARKER then
+      local tags = ghost.tags or {}
+      if tags.bpd_nested then M.on_marker(ghost, tags, nil, true) end
+      if ghost.valid then ghost.destroy() end
+    end
+  end
   revive_all(ghosts)
   M.settle(design, tier)   -- tile ghosts are not always among the returned ghosts
 
-  -- An imported blueprint may carry a marker from another save/design; keep only ours.
+  -- Keep only our own marker and those of nested copies.
   for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER })) do
-    if m ~= cell.marker then m.destroy() end
+    if m ~= cell.marker and not storage.instances[m.unit_number] then m.destroy() end
   end
 
   local bp_entities = blueprint.get_blueprint_entities() or {}
   if #bp_entities > 0 and #ghosts == 0 then
     player.print({ "bpd.import-nothing-built" })
   end
+
+  -- The entities keep their placeholders on the designer; the list that names them is kept with the cell.
+  local list = params.read(blueprint)
+  if list then cell.parameters = (#list > 0) and list or nil end
+end
+
+-- Things on a designer surface that belong to the mod rather than to the design.
+local function infrastructure(e)
+  return e.name == M.MARKER or e.name == surf.RADAR or e.name == testing.LOADER_CHEST
+    or e.name == testing.POWER or e.type == "character"
+end
+
+-- A player changed the parametrisation of one of this design's blueprints in the game's blueprint window
+-- (which also swaps things for placeholders in its entities) and brought it back to the mod. Take the edited
+-- blueprint as the new content of its tier. `tags` are its marker's tags.
+-- Returns nil (nothing to take: its parametrisation is as saved), "old" (it is of an older version, so taking
+-- it would undo later edits; nothing done) or "adopted".
+function M.adopt_parameters(player, design, tier, blueprint, tags)
+  local cell = design.tiers[tier]
+  local held = cell and params.read(blueprint)
+  if not held then return nil end
+  if params.digest(held) == ((tags and tags.bpd_ph) or params.digest({})) then return nil end
+  if (tags and tags.bpd_version) ~= cell.version then return "old" end
+
+  local surface = surf.prepare_cell(cell, design, player.force)
+  for _, e in pairs(surface.find_entities_filtered({})) do
+    if e.valid and not infrastructure(e) then e.destroy() end
+  end
+  build_into(player, design, tier, blueprint)
+  cell.parameters = (#held > 0) and held or nil
+  M.save(design, tier, player.force)
+  return "adopted"
 end
 
 -- Build a blueprint (item stack or library record) into a fresh design. Returns the design.
@@ -310,12 +366,13 @@ function M.import_tier(player, design, blueprint)
   return tier
 end
 
--- Strip volatile fields so two captures of the same layout compare equal.
+-- Strip volatile fields so two captures of the same layout compare equal. Markers are left out: the cell's
+-- own is the origin, and nested copies' markers are kept apart from the contents (see tag_markers).
 local function normalise(entities, marker_index)
   local list = {}
   local origin = entities[marker_index] and entities[marker_index].position or { x = 0, y = 0 }
-  for i, e in pairs(entities) do
-    if i ~= marker_index then
+  for _, e in pairs(entities) do
+    if e.name ~= M.MARKER then
       local copy = deepcopy(e)
       copy.entity_number = nil
       copy.wires = nil   -- wire references use entity numbers, which shift between captures
@@ -361,8 +418,8 @@ local function contain_marker(stack, entities, marker_index)
     if x < x1 then x1 = x elseif x > x2 then x2 = x end
     if y < y1 then y1 = y elseif y > y2 then y2 = y end
   end
-  for i, e in pairs(entities) do
-    if i ~= marker_index then grow(e.position.x, e.position.y) end
+  for _, e in pairs(entities) do
+    if e.name ~= M.MARKER then grow(e.position.x, e.position.y) end
   end
   for _, t in pairs(stack.get_blueprint_tiles() or {}) do grow(t.position.x + 0.5, t.position.y + 0.5) end
   local p = marker.position
@@ -378,6 +435,50 @@ local function contain_marker(stack, entities, marker_index)
 end
 M.contain_marker = contain_marker
 
+-- Tags for the marker of a copy of another design nested in a design (see instances.lua), in a blueprint of
+-- the outer design. Placing that blueprint ignores them (the nested design is part of the outer one);
+-- importing it as a new design restores the nested copy. `nested = false` gives the tags of a plain copy.
+function M.copy_tags(inst, nested)
+  local design = M.get(inst.design)
+  if not design then return {} end
+  local tags = M.marker_tags(design, inst.tier, inst.version, inst.origin)
+  tags.bpd_k, tags.bpd_f = inst.t.k, inst.t.f
+  if nested ~= false then tags.bpd_nested = true end
+  return tags
+end
+
+-- Tag the markers in a blueprint captured from a designer cell, using the capture's index -> entity mapping:
+-- nested copies' markers get copy_tags, the cell's own marker gets { bpd_own = true } for the caller to
+-- replace, and stray markers get no tags (placing them does nothing). Without a mapping, the first marker
+-- is taken as the cell's own. Tags survive testing.strip_blueprint's renumbering, so the caller finds the
+-- markers again by their tags. Returns whether the cell's own marker is in the blueprint.
+function M.tag_markers(stack, mapping, cell, nested)
+  local own = false
+  for i, e in pairs(stack.get_blueprint_entities() or {}) do
+    if e.name == M.MARKER then
+      local real = mapping and mapping[i]
+      local inst = real and real.valid and storage.instances[real.unit_number]
+      if inst then
+        stack.set_blueprint_entity_tags(i, M.copy_tags(inst, nested))
+      elseif not own and (real == nil or real == cell.marker) then
+        own = true
+        stack.set_blueprint_entity_tags(i, { bpd_own = true })
+      else
+        stack.set_blueprint_entity_tags(i, {})
+      end
+    end
+  end
+  return own
+end
+
+local function own_marker_index(entities)
+  for i, e in pairs(entities) do
+    if e.name == M.MARKER and e.tags and e.tags.bpd_own then return i end
+  end
+  return nil
+end
+M.own_marker_index = own_marker_index
+
 -- Capture a design cell into a blueprint. Returns the scratch stack holding it (valid until next call).
 function M.save(design, tier, force)
   force = forces.designer(force)   -- everything on the designer belongs to the team's designer force
@@ -386,7 +487,7 @@ function M.save(design, tier, force)
   M.settle(design, tier)
   testing.release_pipes(surface)   -- a running test holds the test pipes' filters; blueprints need them
   local stack = M.scratch_blueprint()
-  stack.create_blueprint({
+  local mapping = stack.create_blueprint({
     surface = surface,
     force = force,
     area = surf.bounds(surface),
@@ -401,13 +502,11 @@ function M.save(design, tier, force)
   if not stack.is_blueprint_setup() then
     return nil
   end
+  M.tag_markers(stack, mapping, cell)
   testing.strip_blueprint(stack)   -- test loaders/chests/pipes become display panels, test power is dropped
 
   local entities = stack.get_blueprint_entities() or {}
-  local marker_index
-  for i, e in pairs(entities) do
-    if e.name == M.MARKER then marker_index = i break end
-  end
+  local marker_index = own_marker_index(entities)
 
   local snapshot = normalise(entities, marker_index)
   local origin = marker_index and entities[marker_index].position or { x = 0.5, y = 0.5 }
@@ -425,13 +524,31 @@ function M.save(design, tier, force)
     cell.saved_tick = game.tick
   end
 
+  local origin = marker_index and contain_marker(stack, entities, marker_index)
+  local ph = M.write_parameters(stack, cell)
   if marker_index then
-    local origin = contain_marker(stack, entities, marker_index)
-    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version, origin))
+    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version, origin, ph))
   end
   stack.label = design.name .. " T" .. tier
   cell.export = stack.export_stack()
   return stack, changed
+end
+
+-- Write a cell's parametrisation into a blueprint just captured from it, after bringing the list up to date
+-- with the placeholders the blueprint uses. Returns the digest to tag its marker with (nil if it has none).
+function M.write_parameters(stack, cell)
+  local text = params.decode(stack.export_stack())
+  if not text then return nil end   -- unreadable: keep what we have
+  local list = params.complete(cell.parameters, params.used(text))
+  cell.parameters = (#list > 0) and list or nil
+  cell.parameter_sets = cell.parameter_sets or {}
+  cell.parameter_sets[cell.version] = cell.parameters
+  if not cell.parameters then return nil end
+  if not params.write(stack, list) then
+    log("blueprint-designer: could not write the parametrisation into a blueprint")
+    return nil
+  end
+  return params.digest(params.read(stack) or list)
 end
 
 -- Give the player the latest saved blueprint of a design tier in their cursor.

@@ -136,6 +136,33 @@ the library entry; blueprints bigger than 224x224 got clipped (fixed in 0.2.9 by
 * Needs an in-game check: which side a 1x1 loader's container is on for each loader type (the code tries the
   other side if the loader doesn't pick up the chest), and that per-lane filter 1 is the left lane.
 
+## Composition: designs inside designs
+
+* A nested copy is an ordinary `storage.instances` entry with `nested = true` whose marker sits on another
+  design's cell surface (the outer design and tier come from the surface: `instances.parent`). It is made by
+  pasting a design's blueprint onto a designer cell: `designs.instant_revive` hands marker ghosts to
+  `instances.on_designer_marker`, which uses the same pre-build placement transform as a copy in the world.
+* Saving the outer cell leaves every marker out of its snapshot, so the outer design's contents are the
+  flattened buildings (including the nested ones) and world updates of the outer design never see markers.
+  `create_blueprint`'s index -> entity mapping (`designs.tag_markers`) tags the nested markers in the outer
+  blueprint `bpd_nested` with the inner design, tier, version and transform. Placing the outer blueprint in the
+  world, or pasting it onto a third design, drops those markers: the inner design is part of the outer one
+  there, and changes reach it one level at a time. Importing the outer blueprint as a new design (`build_into`)
+  keeps them as nested copies of the new design. `designs.identify` and the export re-tagging ignore them.
+* Versions: a nested copy is outdated like any copy. `instances.apply` on a nested copy runs the usual diff on the
+  designer, where the creative rules build ghosts / remove / upgrade at once (`instances.settle_parent` sweeps
+  what is left), then saves the outer cell, which gets a new version if anything changed, so the outer design's
+  own copies become outdated. Saving a design prints which outer designs now hold outdated copies of it.
+* Drift (`diff.drift`): the snapshot entities of the copy's version that are missing at the copy, turned (only
+  for prototypes that support directions) or set to another recipe. Extra entities in the area are not counted
+  (they may be the outer design's). Shown for nested copies in the Designs window ("Contains") and Copies window.
+* No cycles: a marker is refused when the pasted design already contains the outer one (`instances.contains`,
+  following nested copies transitively). Pasting a design onto its own cell only copies its contents.
+* New tiers: `clone_area` raises `on_entity_cloned` for the nested markers and `instances.on_entity_cloned`
+  copies their records; `surface.prepare_cell` skips tracked markers when it re-finds the cell's own. A deleted
+  cell surface forgets its nested copies (`on_surface_deleted`). Deconstructing a nested marker on the designer
+  unlinks it; the cell's own marker can't be deconstructed.
+
 ## Known limitations (v0.2)
 
 * Circuit/copper wires are not part of diffs: newly ghosted entities come without wires, and wire-only edits
@@ -197,3 +224,28 @@ world gives ghosts that robots build once the team has the research.
 * Moving uses a drop-down of folder paths; a folder can't go inside itself (its subtree is left out of its
   drop-down and folders.move refuses it). Deleting a folder moves its folders and designs up to its parent.
 * Code: scripts/books.lua (designs.import_tier builds a blueprint into a new tier cell).
+
+## Parametrised blueprints
+
+Factorio keeps a blueprint's parametrisation (the list behind the "Blueprint parametrisation" window) only in
+the blueprint string; the runtime API can't read or write it. scripts/params.lua decodes export strings
+(`helpers.decode_string` + `json_to_table`) to read it, and splices the list back into the JSON to write it.
+
+* The designer holds the entities as the blueprint does: with their placeholders (`parameter-<n>` items,
+  recipes, fluids, signals). The list is kept per cell (`cell.parameters`, plus `cell.parameter_sets[version]`).
+* Every save writes the list into the blueprint, after dropping entries for placeholders nothing uses any more
+  and adding a plain entry for placeholders picked straight on the designer. The marker is tagged `bpd_ph`, a
+  digest of the list as saved.
+* Editing: the parametrise button on the editing bar saves the tier and opens its blueprint (in a script
+  inventory) in the game's own blueprint window. When it closes, if the list's digest differs from `bpd_ph`,
+  the blueprint is taken as the tier's new content (`designs.adopt_parameters`: the cell's entities are cleared
+  and the blueprint is built back in, because ticking "Parameter" swaps things for placeholders in the entities).
+  Holding such an edited blueprint and pressing the hotkey, or importing it, does the same, but only if it is
+  of the tier's current version.
+* Importing a parametrised blueprint keeps its list.
+* Placed copies: one tick after a copy is placed, its area is captured and compared with the snapshot to learn
+  the values picked for each placeholder and parametrised number (`inst.params`). Updates put those values back
+  into everything they build (`ctx.resolve` in diff.lua). A building that uses a placeholder the copy has no
+  value for (a parameter added after the copy was placed) is left alone and reported.
+* Unverified in-game: that `player.opened` on a script-inventory blueprint shows the parametrise button, and
+  that script `build_blueprint` keeps placeholders on the designer.

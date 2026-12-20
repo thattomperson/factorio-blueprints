@@ -34,6 +34,14 @@ Every blueprint the mod saves contains a small, invisible design marker, so ever
 * **Force match**: make the copy exactly match the design, removing anything extra in its footprint.
 * Update all outdated copies, or upgrade/downgrade every copy of a tier, in one click.
 
+# Designs inside designs
+
+* Paste one design onto another's designer surface (green circuits inside red circuits) and it is tracked there
+  with its version, like a placed copy.
+* When the inner design changes, the outer design shows it as outdated; **Update** rebuilds it and saves the
+  outer design as a new version, so the change flows on to the outer design's placed copies.
+* Hand edits to the inner part are detected, and **Force match** puts it back.
+
 # Testing with real items
 
 * **Run test** switches the tier you are editing on, so you can watch it work. Leaving stops it again.

@@ -45,9 +45,11 @@ local function toggle(player)
 
   local blueprint = designs.readable_blueprint(player)
   if blueprint then
-    local id, tier = designs.identify(blueprint)
+    local id, tier, _, tags = designs.identify(blueprint)
     local design = id and designs.get(id)
     if design and design.tiers[tier] then
+      local adopted = designs.adopt_parameters(player, design, tier, blueprint, tags)
+      if adopted then player.print({ "bpd.params-" .. adopted, design.name, tier }) end
       editor.enter(player, design, tier)
     else
       design = designs.import(player, blueprint)
@@ -103,6 +105,7 @@ end
 script.on_event(defines.events.on_built_entity, on_built)
 script.on_event(defines.events.script_raised_built, on_built)
 script.on_event(defines.events.on_pre_build, instances.on_pre_build)
+script.on_event(defines.events.on_entity_cloned, instances.on_entity_cloned)   -- nested copies in a new tier
 script.on_event(defines.events.on_object_destroyed, instances.on_object_destroyed)
 script.on_event(defines.events.on_player_setup_blueprint, instances.on_player_setup_blueprint)
 script.on_event(defines.events.on_marked_for_deconstruction, editor.on_marked_for_deconstruction)
@@ -113,6 +116,7 @@ script.on_event(defines.events.on_gui_click, gui.on_click)
 script.on_event(defines.events.on_gui_text_changed, gui.on_text_changed)
 script.on_event(defines.events.on_gui_closed, function(event)
   editor.on_loader_changed(event)   -- the player may have changed a test loader's lane filters
+  editor.on_parameters_closed(event)
   gui.on_closed(event)
 end)
 script.on_event({ defines.events.on_player_rotated_entity, defines.events.on_player_flipped_entity,
@@ -127,8 +131,12 @@ script.on_event({ defines.events.on_player_display_resolution_changed, defines.e
 script.on_event(defines.events.on_surface_deleted, function(event)
   surf.on_surface_deleted(event)
   rates.on_surface_deleted(event)
+  instances.forget_surface(event.surface_index)
 end)
-script.on_event(defines.events.on_tick, rates.on_tick)
+script.on_event(defines.events.on_tick, function(event)
+  rates.on_tick(event)
+  instances.on_tick(event)
+end)
 
 script.on_event(defines.events.on_player_removed, function(event)
   storage.editing[event.player_index] = nil
