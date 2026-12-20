@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.16](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.15...v0.2.16) (2026-12-20)
+
+### Bug Fixes
+
+* repair the broken parameters tooltip that stopped the mod loading ([b99b849](https://github.com/thattomperson/factorio-blueprints/commit/b99b84957d11308a9b7e9e620ea41cf97beb437e))
+
 ## [0.2.15](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.14...v0.2.15) (2026-12-20)
 
 ### Bug Fixes
