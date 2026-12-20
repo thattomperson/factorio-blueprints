@@ -4,7 +4,7 @@ serpent = { line = function(t) local function s(v) if type(v)=="table" then loca
 table.deepcopy = nil -- not available in the real runtime stage
 prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["refined-concrete"]={items_to_place_this={{name="refined-concrete"}}}, ["stone-path"]={items_to_place_this={{name="stone-brick"}}}, ["lab-dark-1"]={}, ["lab-dark-2"]={}, grass={} }, entity = setmetatable({}, {__index=function(_,n) return {tile_width=2,tile_height=2,fast_replaceable_group=(n:find('furnace') and 'furnace' or nil)} end}) }
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
-defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1}, direction={north=0, east=4, south=8, west=12} }
+defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1, chest=2}, flow_precision_index={five_seconds=0, one_minute=1}, direction={north=0, east=4, south=8, west=12} }
 prototypes.item = { ["iron-plate"]={stack_size=100}, ["copper-plate"]={stack_size=100}, coal={stack_size=50} }
 prototypes.fluid = { water={default_temperature=15}, steam={default_temperature=15}, ["crude-oil"]={default_temperature=25} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config=f end,
@@ -24,8 +24,25 @@ local function new_entity(p) uid=uid+1 local e = { unit_number=uid, direction=p.
     setmetatable(e, nil) end
   if p.name=="bpd-test-pipe" then e.type="infinity-pipe"
     e.get_infinity_pipe_filter=function() return e.pipe_filter end
-    e.set_infinity_pipe_filter=function(f) e.pipe_filter=f end end
-  if p.name=="bpd-test-loader-chest" or p.name=="bpd-test-chest" then e.type="infinity-container" e.infinity_container_filters={} e.remove_unfiltered_items=false end
+    e.set_infinity_pipe_filter=function(f) e.pipe_filter=f end
+    -- its fluid segment holds up to 1000; e.segment = { name, amount }
+    e.segment={amount=0}
+    e.has_fluid_segment=function() return true end
+    e.add_fluid_segment_fluid=function(i, f) if e.segment.name and e.segment.name~=f.name and e.segment.amount>0 then return 0 end
+      local add=math.min(f.amount, 1000-e.segment.amount) e.segment.name=f.name e.segment.amount=e.segment.amount+add return add end
+    e.clear_fluid_segment_fluid=function() local s=e.segment e.segment={amount=0} if not s.name then return nil end return {name=s.name, amount=s.amount} end end
+  if p.name=="bpd-test-chest" then e.type="infinity-container" e.infinity_container_filters={} e.remove_unfiltered_items=false end
+  if p.name=="bpd-test-loader-chest" then e.type="container"
+    -- a plain inventory: items[key] = count, key = name.."/"..quality
+    local inv={items={}} e.inv=inv
+    local function key(x) return x.name.."/"..(x.quality or "normal") end
+    inv.get_item_count=function(x) return inv.items[key(x)] or 0 end
+    inv.insert=function(x) inv.items[key(x)]=(inv.items[key(x)] or 0)+x.count return x.count end
+    inv.remove=function(x) local have=inv.items[key(x)] or 0 local n=math.min(have, x.count) inv.items[key(x)]=(have-n>0) and have-n or nil return n end
+    inv.get_contents=function() local r={} for k,n in pairs(inv.items) do local nm,q=k:match("^(.-)/(.*)$") r[#r+1]={name=nm, quality=q, count=n} end return r end
+    inv.is_empty=function() return next(inv.items)==nil end
+    inv.clear=function() inv.items={} end
+    e.get_inventory=function(i) assert(i==defines.inventory.chest) return inv end end
   e.destroy=function() rawset(e,'valid',false) end
   e.silent_revive=function() e.valid=false
     if e.type=="tile-ghost" then e.surface.set_tiles({{name=e.ghost_name, position={x=math.floor(e.position.x), y=math.floor(e.position.y)}}}) return {}, nil, nil end
@@ -142,6 +159,14 @@ local function new_force(name, research)
     for _, t in pairs(f.technologies) do t.researched = true end
     for _, r in pairs(f.recipes) do r.enabled = true end
     f.character_inventory_slots_bonus = 30 f.character_health_bonus = 250 end
+  -- production statistics per surface: stats[surface_index] = { input_counts, output_counts, minute = { input = {}, output = {} } }
+  f.stats = {}
+  local function stats_of(kind, s) local k=kind..":"..s.index if not f.stats[k] then local st={input_counts={}, output_counts={}, cleared=0}
+      st.get_flow_count=function(p) assert(p.count==true) local c=(p.category=="input") and st.input_counts or st.output_counts return c[p.name] or 0 end
+      st.clear=function() st.input_counts={} st.output_counts={} st.cleared=st.cleared+1 end
+      f.stats[k]=st end return f.stats[k] end
+  f.get_item_production_statistics=function(s) return stats_of("item", s) end
+  f.get_fluid_production_statistics=function(s) return stats_of("fluid", s) end
   game.forces[name] = f
   return f
 end
@@ -155,9 +180,10 @@ game.delete_surface=function(s) if type(s)=="string" then s=surfaces[s] end s.va
 game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do inv[i]=blueprint_stack() end inv.destroy=function() inv.valid=false end return inv end
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 gui_added={}
-local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, player_index=1, tags=p.tags, caption=p.caption, toggled=p.toggled, style={}, children={}, valid=true} gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, type=p.type, player_index=1, tags=p.tags, caption=p.caption, tooltip=p.tooltip, toggled=p.toggled, style={column_alignments={}}, children={}, valid=true}
+    if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
-  gui={screen=gui_root(), top=gui_root()} }
+  gui={screen=gui_root(), top=gui_root(), left=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
 player.clear_cursor=function() player.cursor_stack.clear() return true end
 player.set_controller=function(p) assert(p.surface and p.surface.valid ~= false, "set_controller to a missing surface") player.controller_type=p.type player.surface=p.surface player.position=p.position or {x=0,y=0} end
@@ -334,11 +360,11 @@ local U = function() return storage.ui[1] end
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 player.cursor_stack.clear()
 handlers["bpd-toggle"]({player_index=1})
-check(player.gui.screen.bpd_window ~= nil and U().selected==1 and #U().refs.list.items==1, "designs window lists design 1 and selects it")
+check(player.gui.screen.bpd_window ~= nil and U().selected==1 and #U().rows==1, "designs window lists design 1 and selects it")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="zzz"}})
-check(#U().refs.list.items==0, "search filters the list")
+check(#U().rows==0, "search filters the list")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
-check(#U().refs.list.items==1, "clearing the search shows it again")
+check(#U().rows==1, "clearing the search shows it again")
 -- the window keeps the place the player dragged it to when it is rebuilt
 local w0 = player.gui.screen.bpd_window
 check(w0.auto_center == true and w0.location == nil, "designs window opens centred")
@@ -373,7 +399,7 @@ handlers["bpd-toggle"]({player_index=1})
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename", design=2}, text="Lamp block"}})
 check(DS.get(2).name=="Lamp block", "rename from the details pane")
 check(cs(2,1).localised_name[2]=="Lamp block", "renaming updates the surface's name")
-handlers.on_gui_selection_state_changed({player_index=1, element={tags={bpd="design_list"}, selected_index=1}})
+handlers.on_gui_click({player_index=1, element={tags={bpd="pick_design", design=1}}})
 check(U().selected==1, "picking a list item selects that design")
 handlers.on_gui_click({player_index=1, element={tags={bpd="copies", design=1}}})
 check(player.gui.screen.bpd_copies ~= nil and #U().copies.visible==1, "copies window shows design 1's copy")
@@ -521,6 +547,88 @@ check(player.printed[#player.printed][1]=="bpd.import-book-known", "and says it 
 hold_book("Empty", {})
 handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-book-empty", "empty book is reported")
+
+-- ===== folders =====
+local FO = require("scripts.folders")
+local function click(tags) handlers.on_gui_click({player_index=1, element={tags=tags}}) end
+local function pick(tags, index) handlers.on_gui_selection_state_changed({player_index=1, element={tags=tags, selected_index=index}}) end
+local function row_of(kind, id) for i,r in ipairs(U().rows) do if r[kind] and r[kind].id==id then return i, r end end end
+require("scripts.gui").open_window(player)
+U().selected, U().folder = nil, nil
+click({bpd="new_folder"})
+local train = FO.get(U().folder)
+check(train and train.parent==nil and player.gui.screen.bpd_window~=nil, "New folder makes a top-level folder and selects it")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=train.id}, text="Train Stuff"}})
+check(train.name=="Train Stuff", "rename a folder")
+click({bpd="new_folder"})
+local stations = FO.get(U().folder)
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=stations.id}, text="Stations"}})
+click({bpd="new_folder"})
+local drop = FO.get(U().folder)
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=drop.id}, text="Drop Off"}})
+check(stations.parent==train.id and drop.parent==stations.id and FO.path_text(drop.id)=="Train Stuff / Stations / Drop Off", "folders nest three levels deep")
+check(select(2, row_of("folder", drop.id)).depth==2, "the tree indents the nested folder")
+-- move a design into Drop Off with its folder drop-down
+click({bpd="pick_design", design=md.id})
+check(U().selected==md.id and U().folder==nil, "picking a design selects it")
+local idx; for i,id in ipairs(U().folder_choices) do if id==drop.id then idx=i end end
+check(U().folder_choices[1]==0 and idx, "the folder drop-down lists the top level and every folder")
+pick({bpd="design_folder", design=md.id}, idx)
+check(md.folder==drop.id and row_of("design", md.id) and select(2, row_of("design", md.id)).depth==3, "design moved into Drop Off and shown inside it")
+-- closing a folder hides what is inside
+click({bpd="pick_folder", folder=train.id})
+click({bpd="pick_folder", folder=train.id})
+check(row_of("folder", train.id) and not row_of("folder", stations.id) and not row_of("design", md.id), "clicking the selected folder again closes it")
+-- search finds the design inside closed folders, with the folders leading to it
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="mine"}})
+check(row_of("folder", train.id) and row_of("folder", drop.id) and row_of("design", md.id) and not row_of("design", pd.id), "search shows a matching design with its folders")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="stations"}})
+check(row_of("design", md.id) ~= nil, "a matching folder shows everything inside it")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
+-- a folder cannot move inside itself
+click({bpd="pick_folder", folder=train.id})
+for i,id in ipairs(U().folder_choices) do check(id~=train.id and id~=stations.id and id~=drop.id, "a folder's drop-down leaves out itself and what is inside it") end
+check(FO.move(train, drop.id)==false and train.parent==nil, "moving a folder into its own subfolder is refused")
+-- New design inside a selected folder goes there
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="new"})
+local sd = DS.get(storage.editing[1].design_id)
+check(sd.folder==stations.id, "New design with a folder selected goes into that folder")
+click({bpd="save_return"})
+-- export: books nest like the folders, and importing it again reuses the folders
+click({bpd="pick_folder", folder=train.id})
+click({bpd="get_folder_book", folder=train.id})
+local fb = player.cursor_stack
+local fi = fb.get_inventory(1)
+check(fb.label=="Train Stuff" and #fi==1 and fi[1].label=="Stations", "folder book holds a book per subfolder")
+local si = fi[1].get_inventory(1)
+check(#si==2 and si[1].label=="Drop Off" and si[1].get_inventory(1)[1].label=="Mine outpost" and si[2].label==sd.name, "nested all the way down, folders before designs")
+click({bpd="export_all"})
+local all = player.cursor_stack.get_inventory(1)
+check(player.cursor_stack.label=="Blueprint designs" and all[1].label=="Train Stuff", "export all puts folders first")
+-- importing a foreign folder book into the selected folder makes its folders there
+local nested = blueprint_stack() nested.set_stack({name="blueprint-book"}) nested.label="Pick Up"
+nested.inv.insert(bp("Loader T1", {{entity_number=1,name="inserter",position={x=0,y=0}}}))
+local nf_before = storage.next_folder_id
+hold_book("Unloading", {nested})
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="import"})
+local unl = FO.get(nf_before)
+local loader = DS.get(U().selected)
+check(unl and unl.name=="Unloading" and unl.parent==stations.id, "a book of books becomes a folder inside the selected one")
+check(loader.name=="Pick Up" and loader.folder==unl.id, "and its design book becomes a design in it")
+hold_book("Unloading", {nested})
+before = storage.next_folder_id
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="import"})
+check(storage.next_folder_id==before, "importing it again reuses the folder")
+-- deleting a folder moves its contents up
+click({bpd="delete_folder", folder=stations.id})
+check(FO.get(stations.id)==nil and drop.parent==train.id and unl.parent==train.id and sd.folder==train.id, "deleting a folder moves its contents up one level")
+check(U().folder==train.id, "and selects its parent")
+-- deleting a design keeps you in its folder
+click({bpd="delete_design_confirm", design=sd.id})
+check(U().folder==train.id, "deleting a design stays in its folder")
 
 -- ===== marker kept inside the blueprint =====
 local IN = require("scripts.instances")
@@ -850,8 +958,10 @@ do
   handlers.on_built_entity({entity=src, player_index=1})
   local sup = at("bpd-test-loader-chest", 2.5, -3.5)
   check(sup and src.loader_container==sup, "source loader gets a supply chest behind it")
-  check(#sup.infinity_container_filters==2 and sup.infinity_container_filters[1].name=="iron-plate" and sup.infinity_container_filters[1].count==100, "supply chest holds a stack of each lane's item")
-  check(sup.remove_unfiltered_items==true, "supply chest deletes anything else")
+  check(sup.type=="container" and sup.inv.items["iron-plate/normal"]>=100 and sup.inv.items["copper-plate/normal"]>=100, "supply chest is stocked with at least a stack of each lane's item")
+  sup.inv.insert({name="coal", count=5})
+  handlers.on_gui_closed({player_index=1, entity=src})
+  check(sup.inv.items["coal/normal"]==nil, "anything else is taken out of the supply chest")
   check(src.disabled_by_script==true, "fixtures start stopped like the rest of the design")
   -- a sink: input loader facing east (belt flows into it) with no filter
   local sink = built{name="bpd-test-loader", type="input", direction=4, position={x=6.5, y=0.5}}
@@ -882,6 +992,28 @@ do
   handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
   check(td.tiers[1].running==nil and belt.disabled_by_script==true and src.disabled_by_script==true, "stopping disables everything again")
   handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+
+  -- a second player on the same cell sees the run state change without touching anything
+  do
+    local p2 = { index=2, valid=true, name="Friend", force=player.force, gui={screen=gui_root(), top=gui_root(), left=gui_root()}, print=function() end }
+    local get = game.get_player
+    game.get_player=function(i) if i==2 then return p2 end return player end
+    local ed1 = storage.editing[1]
+    storage.editing[2] = { design_id=ed1.design_id, tier=ed1.tier }
+    local function run_button(p)
+      local found
+      for _,c in ipairs(p.gui.top.children) do if c.valid and c.tags and c.tags.bpd=="test_run" then found=c end end
+      return found
+    end
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    local b2 = run_button(p2)
+    check(b2 and b2.toggled==false, "the other player's play button shows the run stopped")
+    handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+    b2 = run_button(p2)
+    check(b2 and b2.toggled==true, "the other player's play button shows the run started")
+    storage.editing[2] = nil
+    game.get_player = get
+  end
 
   -- saving: fixtures become display panels, the design's own loader stays
   handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
@@ -986,5 +1118,115 @@ do
   handlers.on_built_entity({entity=pg, player_index=1})
   check(not pg.valid, "a test pipe ghost outside the designer is removed")
   handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
+end
+-- ===== test rates =====
+do
+  local R = require("scripts.rates")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="new"}}})
+  local rd = DS.get(storage.editing[1].design_id)
+  local designer = cs(rd.id, 1)
+  local function built(p) local e=designer.create_entity(p) handlers.on_built_entity({entity=e, player_index=1}) return e end
+  local src = built{name="bpd-test-loader", type="output", direction=0, position={x=2.5, y=-4.5}}
+  src.set_filter(1, {name="iron-plate"}) handlers.on_gui_closed({player_index=1, entity=src})
+  local sink = built{name="bpd-test-loader", type="input", direction=4, position={x=6.5, y=0.5}}
+  local water = built{name="bpd-test-pipe", position={x=-6.5, y=5.5}}
+  water.set_infinity_pipe_filter({name="water", percentage=1, temperature=15, mode="at-least"})
+  local oil = built{name="bpd-test-pipe", position={x=-4.5, y=5.5}}
+  oil.set_infinity_pipe_filter({name="crude-oil", percentage=0, mode="exactly"})
+  local box, out = src.loader_container, sink.loader_container
+  check(box and out and box.inv.items["iron-plate/normal"]==120, "source box is topped up to three intervals' worth at full speed (here 120)")
+  check(R.get(designer)==nil and player.gui.left.bpd_rates==nil, "no rates before the first run")
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_clear"}}})
+  check(R.get(designer)==nil, "clearing before any run doesn't start a count")
+
+  game.tick = 1000
+  local force = rd.tiers[1].marker.force
+  local istats = force.get_item_production_statistics(designer)
+  istats.input_counts["iron-gear-wheel"] = 999
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+  local m = R.get(designer)
+  check(m and m.start==1000 and m.stop==nil, "starting a run starts a count")
+  check(istats.cleared==1 and istats.input_counts["iron-gear-wheel"]==nil, "the design's production statistics start from zero")
+  check(water.pipe_filter==nil and oil.pipe_filter==nil, "test pipes are taken over during the run")
+  check(storage.held_pipes[water.unit_number].filter.name=="water", "their settings are kept")
+
+  -- 10 seconds: the loader takes 1 iron a tick, 2 coal a tick arrive at the sink, the design draws 5 water
+  -- a tick and pushes 3 crude oil a tick into the sink pipe.
+  for t = 1001, 1600 do
+    game.tick = t
+    box.inv.remove({name="iron-plate", count=1})
+    out.inv.insert({name="coal", count=2})
+    water.segment.amount = math.max(0, water.segment.amount - 5)
+    oil.segment.name = "crude-oil" oil.segment.amount = oil.segment.amount + 3
+    handlers.on_tick({tick=t})
+  end
+  istats.input_counts["iron-gear-wheel"] = 300
+  istats.output_counts["iron-plate"] = 600
+  local rows, secs = R.fixture_rows(m)
+  check(math.abs(secs-10)<0.01, "rates cover the 10 seconds of the run ("..secs..")")
+  local by = {} for _,r in ipairs(rows) do by[r.kind..":"..r.name]=r end
+  local function near(v, want) return v and math.abs(v-want) <= want*0.05 end
+  check(near(by["item:iron-plate"].input, 60), "source loader: 60 iron/s fed in ("..by["item:iron-plate"].input..")")
+  check(by["item:iron-plate"].output==0, "nothing taken out as iron")
+  check(near(by["item:coal"].output, 120), "sink loader: 120 coal/s taken out ("..by["item:coal"].output..")")
+  check(near(by["fluid:water"].input, 300), "source pipe: 300 water/s fed in ("..by["fluid:water"].input..")")
+  check(near(by["fluid:crude-oil"].output, 180), "sink pipe: 180 crude oil/s taken out ("..by["fluid:crude-oil"].output..")")
+  check(out.inv.is_empty(), "the sink box is emptied as it is counted")
+  local mrows = R.machine_rows(force, designer, m, game.tick)
+  local mby = {} for _,r in ipairs(mrows) do mby[r.name]=r end
+  check(near(mby["iron-gear-wheel"].made, 30) and near(mby["iron-plate"].used, 60), "machines: made and used per second from the production statistics")
+
+  -- the panel is refreshed once a second
+  for t = 1601, 1620 do game.tick = t box.inv.remove({name="iron-plate", count=1}) handlers.on_tick({tick=t}) end
+  local function caption_shown(c) for _,el in ipairs(gui_added) do if el.valid and el.caption==c then return true end end end
+  check(player.gui.left.bpd_rates ~= nil, "the rates panel is shown during a run")
+  check(caption_shown("[item=iron-plate]") and caption_shown("[fluid=crude-oil]") and caption_shown("[item=iron-gear-wheel]"), "the panel lists fixture and machine rows")
+  check(caption_shown("60.0") or caption_shown("59.9") or caption_shown("60.1"), "the panel shows the iron rate")
+
+  -- saving during the run puts the pipes' settings into the blueprint and takes the pipes over again
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save"}}})
+  local found = false
+  for _,e in ipairs(storage.scratch[1].ents) do if e.text=="Input: [fluid=water]" then found=true end end
+  check(found, "a save during a run still knows what the test pipe supplies")
+  check(water.pipe_filter==nil and storage.held_pipes[water.unit_number] ~= nil, "and the run keeps metering it")
+
+  -- a minute later the window slides: only the last minute counts
+  for t = 1621, 1000+80*60 do
+    game.tick = t
+    box.inv.remove({name="iron-plate", count=2})   -- twice as fast now
+    handlers.on_tick({tick=t})
+  end
+  rows, secs = R.fixture_rows(m)
+  by = {} for _,r in ipairs(rows) do by[r.kind..":"..r.name]=r end
+  check(secs>=60 and secs<62, "rates are averaged over the last minute ("..secs..")")
+  check(near(by["item:iron-plate"].input, 120), "the rate follows the design's current speed ("..by["item:iron-plate"].input..")")
+
+  -- stopping hands the pipes back and freezes the figures
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+  check(m.stop==game.tick and water.pipe_filter and water.pipe_filter.name=="water" and oil.pipe_filter.mode=="exactly", "stopping gives the test pipes their settings back")
+  check(storage.held_pipes[water.unit_number]==nil, "nothing held after the run")
+  check(m.machines and #m.machines>0, "machine figures are kept from the moment the run stopped")
+  local stopped_rate = select(1, R.fixture_rows(m))[1].input
+  game.tick = game.tick + 600
+  handlers.on_tick({tick=game.tick})
+  check(select(1, R.fixture_rows(m))[1].input == stopped_rate, "rates stay as they were while stopped")
+  check(player.gui.left.bpd_rates ~= nil, "the panel stays up with the last run's figures")
+
+  -- Clear starts counting afresh
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_clear"}}})
+  check(next(R.get(designer).totals)==nil, "Clear resets the count")
+
+  -- a pipe the player sets during a run is picked up
+  handlers.on_gui_click({player_index=1, element={tags={bpd="test_run"}}})
+  local steam = built{name="bpd-test-pipe", position={x=-2.5, y=5.5}}
+  steam.set_infinity_pipe_filter({name="steam", percentage=1, temperature=165, mode="at-least"})
+  for t = game.tick+1, game.tick+31 do game.tick=t handlers.on_tick({tick=t}) end
+  check(steam.pipe_filter==nil and storage.held_pipes[steam.unit_number].filter.temperature==165, "a pipe set up during a run is taken over within half a second")
+  check(steam.segment.amount==1000, "and filled from the next tick")
+
+  -- leaving stops the run, hands the pipes back and closes the panel
+  handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
+  check(steam.pipe_filter and steam.pipe_filter.name=="steam" and water.pipe_filter.name=="water", "leaving gives every pipe its settings back")
+  check(player.gui.left.bpd_rates==nil, "the rates panel closes when you leave the designer")
 end
 print("all passed")

@@ -42,6 +42,8 @@ Every blueprint the mod saves contains a small, invisible design marker, so ever
   take its output away.
 * They never end up in your blueprints: each test loader, chest or pipe becomes a display panel saying what goes in
   (per lane, or which fluid), so you know what to feed it. Loaders and pipes that are part of your design are kept as they are.
+* A **Test rates** panel shows what goes in and comes out per second while the test runs, measured at the test
+  loaders and pipes, plus what the machines make and use: a rate calculator that uses your real build.
 
 # Blueprint books
 

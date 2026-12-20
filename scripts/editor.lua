@@ -10,6 +10,7 @@ local forces = require("scripts.forces")
 local designs = require("scripts.designs")
 local instances = require("scripts.instances")
 local testing = require("scripts.testing")
+local rates = require("scripts.rates")
 
 local M = {}
 
@@ -20,6 +21,20 @@ end
 
 -- Set by the GUI module; called whenever a player enters or leaves the designer.
 function M.on_change(player) end
+
+-- Set by the GUI module; redraws the editing bar of a player who is on the designer.
+function M.on_bar_change(player) end
+
+-- Redraw the editing bar of everyone editing a design. The run state, saved version and tier list are
+-- shared by every player on the design, so a change made by one of them must show up for all.
+local function sync(design_id)
+  for index, other in pairs(storage.editing) do
+    if other.design_id == design_id then
+      local p = game.get_player(index)
+      if p and p.valid then M.on_bar_change(p) end
+    end
+  end
+end
 
 function M.is_editing(player)
   return storage.editing[player.index] ~= nil
@@ -56,6 +71,7 @@ local function release(design_id, tier)
   local design = designs.get(design_id)
   if design and design.tiers[tier] and design.tiers[tier].running then
     testing.set_running(design, tier, false)
+    rates.on_running(design, tier, false)
   end
 end
 
@@ -84,6 +100,7 @@ function M.enter(player, design, tier)
     return false
   end
   M.on_change(player)
+  if current then sync(current.design_id) end
   return true
 end
 
@@ -114,6 +131,7 @@ function M.leave(player, opts)
     player.print({ "bpd.saved-empty", design.name })
   end
   M.on_change(player)
+  if saved then sync(ed.design_id) end
 end
 
 -- Add a tier copied from the one being edited, and move to it.
@@ -124,6 +142,7 @@ function M.new_tier(player)
   designs.save(design, ed.tier, player.force)
   local tier = designs.new_tier(design, ed.tier, player.force)
   M.enter(player, design, tier)
+  sync(design.id)
   player.print({ "bpd.tier-created", design.name, tier, ed.tier })
 end
 
@@ -166,6 +185,8 @@ function M.toggle_test(player)
   if not cell then return end
   designs.settle(design, ed.tier)
   testing.set_running(design, ed.tier, not cell.running)
+  rates.on_running(design, ed.tier, cell.running == true)
+  sync(design.id)
 end
 
 -- Empty the cell being edited of test items.
@@ -174,6 +195,7 @@ function M.clear_test_items(player)
   local design = ed and designs.get(ed.design_id)
   if not (design and design.tiers[ed.tier]) then return end
   testing.clear_items(design, ed.tier)
+  rates.reset(design, ed.tier)   -- the rates start again from the cleared state
 end
 
 -- Save without leaving.
@@ -185,6 +207,7 @@ function M.save_in_place(player)
   local saved, changed = designs.save(design, ed.tier, player.force)
   if saved then
     player.print({ changed and "bpd.saved" or "bpd.saved-unchanged", design.name, ed.tier, design.tiers[ed.tier].version })
+    sync(design.id)
   end
 end
 
@@ -201,6 +224,7 @@ function M.check_left(player)
     if old and old.tiers[ed.tier] then designs.save(old, ed.tier, player.force) end
     storage.editing[player.index] = { design_id = design.id, tier = cell.tier }
     M.on_change(player)
+    sync(ed.design_id)
     return
   end
   M.leave(player, { save = true, exit = false })
