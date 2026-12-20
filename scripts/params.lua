@@ -155,7 +155,7 @@ M.list_span = list_span
 function M.key(p)
   if p.type == "number" then return "#" .. tostring(tonumber(p.number) or p.number) end
   local id = p.id
-  if type(id) == "table" then return (id.type or "item") .. ":" .. tostring(id.name) end
+  if type(id) == "table" then return tostring(id.name) end
   return tostring(id)
 end
 
@@ -168,10 +168,10 @@ end
 local SETTINGS = { "name", "parameter", "quality-condition", "ingredient-of", "variable", "formula", "dependent",
   "not-parametrised" }
 
--- The game's own list for a blueprint (one entry for every thing and number it can parametrise) with the
--- player's settings from `ours` laid over it. Rows keep our order where we have them; the game's other rows
--- follow in its order. Our rows the game doesn't list (nothing uses them any more) are dropped, unless the game
--- listed nothing at all.
+-- The game's own list for a blueprint with the player's settings from `ours` laid over it. The game keeps only
+-- the rows that have something set up (placeholders, at least), so every row of ours that carries a setting is
+-- kept even when the game doesn't list it (a number with a variable or formula, say). Rows keep our order; the
+-- game's other rows follow in its order. (Rows nothing in the blueprint uses any more: see M.prune.)
 function M.merge(game, ours)
   if M.none(game) then return ours or {} end
   local by_key = {}
@@ -189,9 +189,9 @@ function M.merge(game, ours)
   end
   for _, p in ipairs(ours or {}) do
     local k = M.key(p)
-    if by_key[k] and not done[k] then
+    if not done[k] and (by_key[k] or M.meaningful(p)) then
       done[k] = true
-      take(by_key[k], p)
+      take(by_key[k] or p, p)
     end
   end
   for _, p in ipairs(game) do
@@ -244,13 +244,19 @@ function M.write(stack, list, patch)
   return true
 end
 
--- Does a blueprint's list (as read back) keep every name of `list`?
+-- Does a blueprint's list (as read back) keep every row of `list` that has something set up, with its name,
+-- variable and formula?
 function M.keeps_names(read_back, list)
-  local names = {}
-  for _, p in ipairs(read_back or {}) do names[M.key(p)] = p.name or "" end
+  local back = {}
+  for _, p in ipairs(read_back or {}) do back[M.key(p)] = p end
   for _, p in ipairs(list or {}) do
-    local k = M.key(p)
-    if (p.name or "") ~= "" and names[k] ~= nil and names[k] ~= p.name then return false end
+    local b = back[M.key(p)]
+    if M.meaningful(p) and not b then return false end
+    if b then
+      for _, f in ipairs({ "name", "variable", "formula" }) do
+        if (p[f] or "") ~= "" and b[f] ~= p[f] then return false end
+      end
+    end
   end
   return true
 end
@@ -359,6 +365,20 @@ function M.derive(text)
     if e.name ~= "bpd-marker" then walk(e, true) end
   end
   return rows
+end
+
+-- `list` without the rows for things and numbers the blueprint `text` (JSON) no longer uses.
+function M.prune(list, text)
+  local derived = M.derive(text)
+  if #derived == 0 then return list end
+  local keep = {}
+  for _, p in ipairs(derived) do keep[M.key(p)] = true end
+  for name in pairs(M.used(text) or {}) do keep[name] = true end
+  local out = {}
+  for _, p in ipairs(list or {}) do
+    if keep[M.key(p)] then out[#out + 1] = p end
+  end
+  return out
 end
 
 -- Does a row carry anything beyond the game's defaults (so it has to be saved)?

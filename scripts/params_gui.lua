@@ -237,7 +237,7 @@ local function save(player, draft)
   end
   local back = params.read(cell.export)
   if back and not params.keeps_names(back, list) then
-    player.print({ "bpd.params-write-failed", "names missing after saving" })
+    player.print({ "bpd.params-write-failed", "names, variables or formulas missing after saving" })
   else
     player.print({ "bpd.param-saved", design.name, draft.tier })
   end
