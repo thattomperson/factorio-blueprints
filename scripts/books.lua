@@ -2,11 +2,15 @@
 --
 -- Mapping:
 --   one design      <-> a book holding one blueprint per tier, in tier order (book label = design name)
---   several designs <-> a book of such books (one nested book per design)
+--   a folder        <-> a book holding a book per folder inside it (first) and per design in it (label = folder name)
+--   every design    <-> a book (labelled EXPORT_LABEL) laid out like the top level of the folder tree
 -- On import, every book that holds blueprints directly becomes one design (its blueprints become T1, T2, ...
--- in book order) and nested books are searched too, so both shapes above, and plain books from elsewhere, work.
+-- in book order). A book that holds only books becomes a folder named after it (reusing a folder of that name
+-- if there is one), except an unlabelled or EXPORT_LABEL book at the top, which is just a wrapper. So both
+-- shapes above, and plain books from elsewhere, work.
 
 local designs = require("scripts.designs")
+local folders = require("scripts.folders")
 
 local M = {}
 
@@ -53,14 +57,32 @@ local function children(book)
   return blueprints, books
 end
 
--- One { label, blueprints } group per book (this one or nested) that holds blueprints directly.
-local function collect(book, out)
+M.EXPORT_LABEL = "Blueprint designs"
+
+-- One { label, blueprints, path } group per book (this one or nested) that holds blueprints directly.
+-- `path` is the folder names it sits in, below the folder the import goes into.
+local function collect(book, out, path, top)
   local blueprints, books = children(book)
   if #blueprints > 0 then
-    out[#out + 1] = { label = book.label, blueprints = blueprints }
+    out[#out + 1] = { label = book.label, blueprints = blueprints, path = path }
+  else
+    local label = book.label
+    if label and label ~= "" and not (top and label == M.EXPORT_LABEL) then
+      local inner = {}
+      for i, name in ipairs(path) do inner[i] = name end
+      inner[#inner + 1] = label
+      path = inner
+    end
   end
-  for _, b in ipairs(books) do collect(b, out) end
+  for _, b in ipairs(books) do collect(b, out, path, false) end
   return out
+end
+
+-- The folder for a group's path inside `base`, created as needed.
+local function group_folder(base, path)
+  local id = base
+  for _, name in ipairs(path) do id = folders.find_or_create(name, id).id end
+  return id
 end
 
 -- The existing design every blueprint of a group belongs to (e.g. a book exported from this save), or nil.
@@ -83,10 +105,11 @@ local function group_name(group)
   return nil
 end
 
--- Import a book. Returns the list of designs created and the list of existing designs it matched.
-function M.import(player, book)
+-- Import a book into folder `base` (nil = top level). Returns the list of designs created and the list of
+-- existing designs it matched (those stay where they are).
+function M.import(player, book, base)
   local created, known = {}, {}
-  for _, group in ipairs(collect(book, {})) do
+  for _, group in ipairs(collect(book, {}, {}, true)) do
     local design = known_design(group)
     if design then
       known[#known + 1] = design
@@ -98,6 +121,7 @@ function M.import(player, book)
       for t = 1, designs.max_tier(design) do
         designs.save(design, t, player.force)
       end
+      folders.move_design(design, group_folder(base, group.path))
       created[#created + 1] = design
     end
   end
@@ -141,23 +165,47 @@ function M.give_design(player, design)
   return true
 end
 
--- Put a book holding one book per design (each with its saved tiers) in the player's cursor.
--- `list` is the designs to include, in order.
-function M.give_all(player, list)
+-- Fill `stack` with a book of folder `id` (nil = top level): a book per folder inside it, then a book per
+-- design in it. `temp` is a scratch inventory with at least depth + 2 slots, used from slot `depth` on.
+-- Returns how many design books went in (at any depth); folders with nothing saved are left out.
+local function fill_folder_book(stack, temp, depth, id, label)
+  stack.set_stack({ name = "blueprint-book", count = 1 })
+  stack.label = label
+  local inv = stack.get_inventory(defines.inventory.item_main)
+  local fs, ds = folders.children(id)
+  local count = 0
+  for _, f in ipairs(fs) do
+    local n = fill_folder_book(temp[depth + 1], temp, depth + 1, f.id, f.name)
+    if n > 0 and inv.insert(temp[depth + 1]) > 0 then count = count + n end
+    temp[depth + 1].clear()
+  end
+  for _, design in ipairs(ds) do
+    if fill_design_book(temp[depth + 1], temp[depth + 2], design) > 0 and inv.insert(temp[depth + 1]) > 0 then
+      count = count + 1
+    end
+    temp[depth + 1].clear()
+  end
+  return count
+end
+
+local function folder_depth()
+  local n = 0
+  for _, f in ipairs(folders.flat()) do
+    if f.depth + 1 > n then n = f.depth + 1 end
+  end
+  return n
+end
+
+-- Put a book of folder `id` (nil = every design, as EXPORT_LABEL) in the player's cursor, with the same
+-- nesting as the folders.
+function M.give_folder(player, id)
+  local folder = folders.get(id)
+  if id and not folder then return false end
   if not player.clear_cursor() then return false end
   local cursor = player.cursor_stack
   if not cursor then return false end
-  cursor.set_stack({ name = "blueprint-book", count = 1 })
-  cursor.label = "Blueprint designs"
-  local top = cursor.get_inventory(defines.inventory.item_main)
-  local temp = game.create_inventory(2)
-  local count = 0
-  for _, design in ipairs(list) do
-    if fill_design_book(temp[2], temp[1], design) > 0 and top.insert(temp[2]) > 0 then
-      count = count + 1
-    end
-    temp[2].clear()
-  end
+  local temp = game.create_inventory(folder_depth() + 3)
+  local count = fill_folder_book(cursor, temp, 0, folder and folder.id, folder and folder.name or M.EXPORT_LABEL)
   temp.destroy()
   if count == 0 then
     cursor.clear()

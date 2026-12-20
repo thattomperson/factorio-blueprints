@@ -1,5 +1,6 @@
 -- GUIs:
---   * Designs window (screen): searchable design list + details (tier picker, camera preview, stats, actions)
+--   * Designs window (screen): searchable folder tree of designs + details of the selected design (tier picker,
+--     camera preview, stats, actions) or folder (contents, actions)
 --   * Copies window (screen): placed copies of one design, tabbed by tier, with filters, selection and bulk actions
 --   * Editing bar (top): while on the designer: tier switcher, New tier, test run + test fixtures, Delete tier,
 --     Save, Save & return
@@ -8,12 +9,14 @@
 --   * Confirmation dialogs (screen): delete tier, delete design
 --
 -- Per-player GUI state lives in storage.ui[player_index]:
---   { search, selected (design id), tier, list_ids, refs = { list },
+--   { search, selected (design id) or folder (folder id), open = { [folder id] = true }, tier, rows,
+--     folder_choices, refs = { list },
 --     copies = { design, tab, status, surface, selected = { [inst id] = true }, visible, surfaces, moves, refs },
 --     locations = { [window name] = GuiLocation } }
 
 local books = require("scripts.books")
 local designs = require("scripts.designs")
+local folders = require("scripts.folders")
 local editor = require("scripts.editor")
 local instances = require("scripts.instances")
 local surf = require("scripts.surface")
@@ -173,38 +176,112 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Designs window
 
-local function sorted_designs(search)
-  local list = {}
-  local needle = search and search ~= "" and string.lower(search) or nil
-  for _, design in pairs(storage.designs) do
-    if not needle or string.find(string.lower(design.name), needle, 1, true) then
-      list[#list + 1] = design
-    end
-  end
-  table.sort(list, function(a, b) return a.id < b.id end)
-  return list
-end
-
 local function list_item(design)
   local _, outdated = copy_counts(design.id)
   local warn = outdated > 0 and { "bpd.list-outdated", outdated } or ""
   return { "bpd.list-item", design.name, designs.max_tier(design), warn }
 end
 
--- Refill the list-box in place (keeps focus in the search/rename textfields).
+local function folder_item(folder, open)
+  local _, nd = folders.count_within(folder.id)
+  return { "bpd.folder-item", open and "[img=utility/down_arrow]" or "[img=utility/right_arrow]", folder.name, nd }
+end
+
+-- The selected folder, or the folder of the selected design: where New design / New folder / Import put things.
+local function current_folder(u)
+  if u.folder and folders.get(u.folder) then return u.folder end
+  local design = u.selected and designs.get(u.selected)
+  return design and folders.of_design(design) or nil
+end
+
+-- Open folder `id` and every folder it is in, so whatever is inside it shows in the tree.
+local function reveal(u, id)
+  u.open = u.open or {}
+  local seen = {}
+  while id and folders.get(id) and not seen[id] do
+    seen[id] = true
+    u.open[id] = true
+    id = folders.parent_of(folders.get(id))
+  end
+end
+
+local function matches(name, needle)
+  return string.find(string.lower(name), needle, 1, true) ~= nil
+end
+
+-- The tree rows to show, in order: { folder = f, open = bool, depth } or { design = d, depth }.
+-- While searching, only matching designs and the folders leading to them show (all open); a folder whose
+-- own name matches shows everything inside it.
+local function tree_rows(u)
+  local needle = u.search and u.search ~= "" and string.lower(u.search) or nil
+  local open = u.open or {}
+  local rows = {}
+  local function walk(parent, depth, show_all)
+    local fs, ds = folders.children(parent)
+    local any = false
+    for _, f in ipairs(fs) do
+      local row = { folder = f, depth = depth, open = needle ~= nil or open[f.id] == true }
+      local at = #rows + 1
+      rows[at] = row
+      local all = show_all or (needle ~= nil and matches(f.name, needle))
+      local inner
+      if row.open then
+        inner = walk(f.id, depth + 1, all)
+      end
+      if needle and not (all or inner) then
+        for i = #rows, at, -1 do rows[i] = nil end   -- nothing in here matches
+      else
+        any = true
+      end
+    end
+    for _, d in ipairs(ds) do
+      if not needle or show_all or matches(d.name, needle) then
+        rows[#rows + 1] = { design = d, depth = depth }
+        any = true
+      end
+    end
+    return any
+  end
+  walk(nil, 0, false)
+  return rows
+end
+
+-- Refill the tree in place (keeps focus in the search/rename textfields).
 local function refresh_list(player)
   local u = ui(player)
   local list = u.refs.list
   if not (list and list.valid) then return end
-  local items, ids, selected_index = {}, {}, 0
-  for i, design in pairs(sorted_designs(u.search)) do
-    items[i] = list_item(design)
-    ids[i] = design.id
-    if design.id == u.selected then selected_index = i end
+  list.clear()
+  u.rows = tree_rows(u)
+  for _, row in ipairs(u.rows) do
+    local b
+    if row.folder then
+      b = list.add({ type = "button", style = "list_box_item", caption = folder_item(row.folder, row.open),
+        toggled = u.folder == row.folder.id, tooltip = { "bpd.folder-row-tooltip" },
+        tags = { bpd = "pick_folder", folder = row.folder.id } })
+    else
+      b = list.add({ type = "button", style = "list_box_item", caption = list_item(row.design),
+        toggled = u.folder == nil and u.selected == row.design.id, tags = { bpd = "pick_design", design = row.design.id } })
+    end
+    b.style.horizontally_stretchable = true
+    b.style.left_padding = 4 + 16 * row.depth
   end
-  list.items = items
-  list.selected_index = selected_index
-  u.list_ids = ids
+  if #u.rows == 0 then
+    local l = list.add({ type = "label", caption = { (u.search or "") ~= "" and "bpd.no-matches" or "bpd.list-empty" } })
+    l.style.margin = 8
+  end
+end
+
+-- Drop-down of folders to move something into: top level first, then every folder by path (leaving out
+-- `skip` and what is inside it). Returns the items, the folder ids (0 = top level) and the index of `current`.
+local function folder_choices(skip, current)
+  local items, ids, index = { { "bpd.top-level" } }, { 0 }, 1
+  for _, row in ipairs(folders.flat(skip)) do
+    items[#items + 1] = folders.path_text(row.folder.id)
+    ids[#ids + 1] = row.folder.id
+    if row.folder.id == current then index = #ids end
+  end
+  return items, ids, index
 end
 
 function M.close_window(player)
@@ -235,8 +312,13 @@ local function design_details(parent, player, design, u)
   sub.style.horizontally_stretchable = true
   local name = sub.add({ type = "textfield", text = design.name, tooltip = { "bpd.rename-tooltip" },
     tags = { bpd = "rename", design = design.id } })
-  name.style.width = 280
+  name.style.width = 240
   filler(sub)
+  local items, ids, index = folder_choices(nil, folders.of_design(design))
+  u.folder_choices = ids
+  local move = sub.add({ type = "drop-down", items = items, selected_index = index, tooltip = { "bpd.design-folder-tooltip" },
+    tags = { bpd = "design_folder", design = design.id } })
+  move.style.width = 200
   sub.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
     tooltip = { "bpd.delete-design-tooltip" }, tags = { bpd = "delete_design", design = design.id } })
 
@@ -296,12 +378,83 @@ local function design_details(parent, player, design, u)
   actions.add({ type = "button", caption = { "bpd.copies-count", total }, tags = { bpd = "copies", design = design.id } })
 end
 
+local function folder_details(parent, folder, u)
+  local nf, nd = folders.count_within(folder.id)
+  local placed, outdated, saved_any = 0, 0, false
+  for _, d in ipairs(folders.designs_within(folder.id)) do
+    local t, o = copy_counts(d.id)
+    placed, outdated = placed + t, outdated + o
+    for _, c in pairs(d.tiers) do if saved(c) then saved_any = true end end
+  end
+
+  local pane = parent.add({ type = "frame", style = "inside_shallow_frame", direction = "vertical" })
+  pane.style.width = 540
+  pane.style.vertically_stretchable = true
+
+  local sub = pane.add({ type = "frame", style = "subheader_frame", direction = "horizontal" })
+  sub.style.horizontally_stretchable = true
+  local name = sub.add({ type = "textfield", text = folder.name, tooltip = { "bpd.rename-folder-tooltip" },
+    tags = { bpd = "rename_folder", folder = folder.id } })
+  name.style.width = 240
+  filler(sub)
+  local items, ids, index = folder_choices(folder.id, folders.parent_of(folder))
+  u.folder_choices = ids
+  local move = sub.add({ type = "drop-down", items = items, selected_index = index, tooltip = { "bpd.folder-parent-tooltip" },
+    tags = { bpd = "folder_parent", folder = folder.id } })
+  move.style.width = 200
+  sub.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
+    tooltip = { "bpd.delete-folder-tooltip" }, tags = { bpd = "delete_folder", folder = folder.id } })
+
+  local body = pane.add({ type = "flow", direction = "vertical" })
+  body.style.padding = 12
+  body.style.vertical_spacing = 8
+  local path = body.add({ type = "label", caption = { "", "[img=item/blueprint-book] ", folders.path_text(folder.id) },
+    style = "caption_label" })
+  path.style.single_line = false
+  path.style.maximal_width = 500
+
+  local stats = body.add({ type = "table", column_count = 4 })
+  stats.style.horizontal_spacing = 8
+  stats.style.horizontally_stretchable = true
+  stat(stats, { "bpd.stat-folders" }, tostring(nf))
+  stat(stats, { "bpd.stat-designs" }, tostring(nd))
+  stat(stats, { "bpd.stat-placed" }, tostring(placed))
+  stat(stats, { "bpd.stat-outdated" }, outdated > 0 and { "", "[img=utility/status_yellow] ", tostring(outdated) } or "0")
+
+  local hint = body.add({ type = "label", caption = { "bpd.folder-hint" } })
+  hint.style.single_line = false
+  hint.style.maximal_width = 500
+
+  local spacer = pane.add({ type = "empty-widget" })
+  spacer.style.vertically_stretchable = true
+
+  local actions = pane.add({ type = "flow", direction = "horizontal" })
+  actions.style.padding = { 0, 12, 12, 12 }
+  actions.style.horizontal_spacing = 8
+  actions.add({ type = "button", caption = { "bpd.new-design-here" }, tags = { bpd = "new" } })
+  actions.add({ type = "button", caption = { "bpd.new-folder-here" }, tags = { bpd = "new_folder" } })
+  filler(actions)
+  local book = actions.add({ type = "button", caption = { "", "[img=item/blueprint-book] ", { "bpd.get-book" } },
+    tooltip = { "bpd.get-folder-book-tooltip" }, tags = { bpd = "get_folder_book", folder = folder.id } })
+  if not saved_any then
+    book.enabled = false
+    book.tooltip = { "bpd.err-folder-nothing-saved" }
+  end
+end
+
 function M.open_window(player)
   M.close_window(player)
   local u = ui(player)
+  if u.folder and not folders.get(u.folder) then u.folder = nil end
   if u.selected and not designs.get(u.selected) then u.selected = nil end
-  local all = sorted_designs(nil)
-  if not u.selected and all[1] then u.selected = all[1].id end
+  if not (u.selected or u.folder) then
+    local first = folders.designs_within(nil)[1]
+    if first then
+      u.selected = first.id
+      reveal(u, folders.of_design(first))
+    end
+  end
+  local folder = u.folder and folders.get(u.folder)
 
   local frame = screen_frame(player, WINDOW)
   titlebar(frame, { "bpd.window-title" }, {
@@ -323,14 +476,16 @@ function M.open_window(player)
     tags = { bpd = "search" } })
   search.style.horizontally_stretchable = true
   search.style.width = 280
-  local list = left.add({ type = "list-box", tags = { bpd = "design_list" } })
+  local list = left.add({ type = "scroll-pane", style = "list_box_scroll_pane", horizontal_scroll_policy = "never" })
   list.style.width = 300
   list.style.vertically_stretchable = true
   u.refs = { list = list }
   refresh_list(player)
 
-  local design = u.selected and designs.get(u.selected)
-  if design then
+  local design = not folder and u.selected and designs.get(u.selected)
+  if folder then
+    folder_details(body, folder, u)
+  elseif design then
     design_details(body, player, design, u)
   else
     local empty = body.add({ type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical" })
@@ -343,8 +498,11 @@ function M.open_window(player)
 
   local footer = frame.add({ type = "flow", direction = "horizontal", style = "dialog_buttons_horizontal_flow" })
   footer.style.vertical_align = "center"
-  footer.add({ type = "label", caption = { "bpd.design-count", #all } })
+  local count = 0
+  for _ in pairs(storage.designs) do count = count + 1 end
+  footer.add({ type = "label", caption = { "bpd.design-count", count } })
   filler(footer, "draggable_space", frame).style.height = 32
+  footer.add({ type = "button", caption = { "bpd.new-folder" }, tooltip = { "bpd.new-folder-tooltip" }, tags = { bpd = "new_folder" } })
   footer.add({ type = "button", caption = { "bpd.new-design" }, style = "confirm_button", tags = { bpd = "new" } })
   player.opened = frame
 end
@@ -822,13 +980,14 @@ end
 -- Import the held book; select the first design it made (or matched) and report what happened.
 function M.import_book(player, book)
   local u = ui(player)
-  local created, known = books.import(player, book)
+  local created, known = books.import(player, book, current_folder(u))
   local first = created[1] or known[1]
   if not first then
     player.print({ "bpd.import-book-empty" })
     return
   end
-  u.selected, u.tier = first.id, 1
+  u.selected, u.folder, u.tier = first.id, nil, 1
+  reveal(u, folders.of_design(first))
   if #created == 1 then
     player.print({ "bpd.imported-book", created[1].name, designs.max_tier(created[1]) })
   elseif #created > 1 then
@@ -856,12 +1015,14 @@ local function import_held(player)
   end
   local id, tier = designs.identify(blueprint)
   if id and designs.get(id) then
-    u.selected, u.tier = id, tier
+    u.selected, u.folder, u.tier = id, nil, tier
+    reveal(u, folders.of_design(designs.get(id)))
     player.print({ "bpd.import-known", designs.get(id).name })
   else
     local design = designs.import(player, blueprint)
     designs.save(design, 1, player.force)
-    u.selected, u.tier = design.id, 1
+    folders.move_design(design, current_folder(u))
+    u.selected, u.folder, u.tier = design.id, nil, 1
     player.print({ "bpd.imported", design.name })
   end
   M.open_window(player)
@@ -881,10 +1042,47 @@ function M.on_click(event)
     if tags.design then u.selected = tags.design end
     M.open_window(player)
   elseif action == "new" then
+    local where = current_folder(u)
     M.close_window(player)
     local design = designs.create(nil, player.force)
-    u.selected, u.tier = design.id, 1
+    folders.move_design(design, where)
+    reveal(u, where)
+    u.selected, u.folder, u.tier = design.id, nil, 1
     editor.enter(player, design, 1)
+  elseif action == "new_folder" then
+    local where = current_folder(u)
+    local folder = folders.create(nil, where)
+    reveal(u, where)
+    u.folder = folder.id
+    M.open_window(player)
+  elseif action == "pick_folder" then
+    local id = tags.folder
+    if not folders.get(id) then M.open_window(player) return end
+    u.open = u.open or {}
+    if u.folder == id and (u.search or "") == "" then
+      u.open[id] = not u.open[id] or nil   -- clicking the selected folder again opens / closes it
+    else
+      u.folder = id
+      u.open[id] = true
+    end
+    M.open_window(player)
+  elseif action == "pick_design" then
+    if designs.get(tags.design) and (u.folder or u.selected ~= tags.design) then
+      u.selected, u.folder, u.tier = tags.design, nil, nil
+    end
+    M.open_window(player)
+  elseif action == "delete_folder" then
+    local folder = folders.get(tags.folder)
+    if folder then
+      local parent = folders.parent_of(folder)
+      folders.delete(folder)
+      u.folder = parent
+      reveal(u, parent)
+      player.print({ "bpd.folder-deleted", folder.name })
+    end
+    M.open_window(player)
+  elseif action == "get_folder_book" then
+    if folders.get(tags.folder) then M.close_window(player) books.give_folder(player, tags.folder) end
   elseif action == "import" then
     import_held(player)
   elseif action == "select_tier" then
@@ -900,9 +1098,8 @@ function M.on_click(event)
     local design = designs.get(tags.design)
     if design then M.close_window(player) books.give_design(player, design) end
   elseif action == "export_all" then
-    local list = sorted_designs(nil)
     M.close_window(player)
-    books.give_all(player, list)
+    books.give_folder(player, nil)
   elseif action == "copies" then
     M.open_copies(player, tags.design)
   elseif action == "delete_design" then
@@ -914,7 +1111,11 @@ function M.on_click(event)
   elseif action == "delete_design_confirm" then
     destroy(player.gui.screen[CONFIRM_DESIGN])
     local design = designs.get(tags.design)
-    if design then delete_design(player, design) end
+    if design then
+      local where = folders.of_design(design)
+      delete_design(player, design)
+      if where then u.folder = where end   -- stay in the folder it was in
+    end
     M.open_window(player)
   elseif action == "save" then
     editor.save_in_place(player)
@@ -1026,12 +1227,19 @@ function M.on_selection_state_changed(event)
   if not (tags and tags.bpd) then return end
   local player = game.get_player(event.player_index)
   local u = ui(player)
-  if tags.bpd == "design_list" then
-    local id = u.list_ids and u.list_ids[el.selected_index]
-    if id and id ~= u.selected then
-      u.selected, u.tier = id, nil
-      M.open_window(player)
+  if tags.bpd == "design_folder" or tags.bpd == "folder_parent" then
+    local id = u.folder_choices and u.folder_choices[el.selected_index]
+    if not id then return end
+    if id == 0 then id = nil end
+    if tags.bpd == "design_folder" then
+      local design = designs.get(tags.design)
+      if design then folders.move_design(design, id) end
+    else
+      local folder = folders.get(tags.folder)
+      if folder and not folders.move(folder, id) then player.print({ "bpd.err-folder-into-itself" }) end
     end
+    reveal(u, id)
+    M.open_window(player)
   elseif tags.bpd == "filter_status" and u.copies then
     u.copies.status = el.selected_index
     M.open_copies(player, u.copies.design)
@@ -1059,6 +1267,12 @@ function M.on_text_changed(event)
     local design = designs.get(tags.design)
     if design and event.element.text ~= "" then
       designs.rename(design, event.element.text)
+      refresh_list(player)
+    end
+  elseif tags.bpd == "rename_folder" then
+    local folder = folders.get(tags.folder)
+    if folder and event.element.text ~= "" then
+      folders.rename(folder, event.element.text)
       refresh_list(player)
     end
   elseif tags.bpd == "search" then
