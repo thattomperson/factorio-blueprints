@@ -5,14 +5,13 @@
 --   placeholder rows: Name, Value (the placeholder), Parameter (asked when placing), Independent / Ingredient of
 --   an earlier placeholder row.
 --   number rows: Name, Value (the number it replaces), Parameter, Variable, Formula.
--- Like the game's window, it lists every thing and number the tier's blueprint can parametrise (the game keeps
--- that list in each blueprint it captures), and ticking "Parameter" makes one a parameter.
+-- Like the game's window, it lists every thing and number the tier's blueprint uses (params.derive), and ticking
+-- "Parameter" makes one a parameter. Only rows with something set up are saved (params.to_save).
 -- The window edits a draft (storage.ui[i].param_draft); Save writes it to the tier and saves the tier, so it is in
 -- every blueprint from then on.
 
 local designs = require("scripts.designs")
 local params = require("scripts.params")
-local deepcopy = require("scripts.copy")
 
 local M = {}
 
@@ -32,13 +31,19 @@ local SPRITE_TYPES = { item = "item", fluid = "fluid", recipe = "recipe", virtua
 -- The sprite path of an id row's thing, or nil.
 local function sprite_of(p)
   local id = p.id
+  local kind
   if type(id) == "table" then
-    local path = (SPRITE_TYPES[id.type or "item"] or "item") .. "/" .. tostring(id.name)
-    return helpers.is_valid_sprite_path(path) and path or nil
+    kind, id = id.type, id.name
+  else
+    kind = p.signal_type
   end
   if type(id) ~= "string" then return nil end
-  for _, kind in ipairs({ "item", "fluid", "recipe", "virtual-signal", "entity" }) do
-    local path = kind .. "/" .. id
+  if kind then
+    local path = (SPRITE_TYPES[kind] or "item") .. "/" .. id
+    if helpers.is_valid_sprite_path(path) then return path end
+  end
+  for _, k in ipairs({ "item", "fluid", "recipe", "virtual-signal", "entity" }) do
+    local path = k .. "/" .. id
     if helpers.is_valid_sprite_path(path) then return path end
   end
   return nil
@@ -64,68 +69,73 @@ local function ingredient_choices(list, index)
   return items, ids
 end
 
-local function add_row(parent, list, i)
+-- One row, laid out like the game's: Name, Value, Parameter, then Independent/Ingredient of for things or
+-- Variable/Formula for numbers, and a handle at the end (here with arrows to reorder, since rows can't be dragged).
+local function add_row(parent, list, i, window)
   local p = list[i]
-  local box = parent.add({ type = "frame", style = "bordered_frame", direction = "horizontal" })
-  box.style.horizontally_stretchable = true
-  local frame = box.add({ type = "flow", direction = "horizontal" })
-  frame.style.vertical_align = "center"
-  frame.style.horizontal_spacing = 8
+  local row = parent.add({ type = "frame", style = "blueprint_parameter_frame", direction = "horizontal" })
+  row.style.horizontally_stretchable = true
+  row.style.left_padding = 8
 
-  frame.add({ type = "label", caption = { "bpd.param-name" } })
-  local name = frame.add({ type = "textfield", text = p.name or "", tags = { bpd = "param_name", i = i } })
-  name.style.width = 160
+  row.add({ type = "label", caption = { "bpd.param-name" } })
+  local name = row.add({ type = "textfield", text = p.name or "", tags = { bpd = "param_name", i = i } })
+  name.style.width = 200
 
-  frame.add({ type = "label", caption = { "bpd.param-value" } })
+  row.add({ type = "label", caption = { "bpd.param-value" } })
+  local asked
   if p.type == "number" then
-    local v = frame.add({ type = "textfield", text = p.number or "", numeric = true, allow_decimal = true,
+    asked = not p["not-parametrised"]
+    local v = row.add({ type = "textfield", text = p.number or "", numeric = true, allow_decimal = true,
       allow_negative = true, tags = { bpd = "param_number", i = i }, tooltip = { "bpd.param-number-tooltip" } })
-    v.style.width = 70
+    v.style.width = 64
+    v.enabled = false   -- the number the blueprint uses; it is what gets replaced
   else
+    asked = p.parameter ~= false
     local sprite = sprite_of(p)
-    frame.add({ type = "sprite-button", style = "slot_button", sprite = sprite,
+    row.add({ type = "sprite-button", style = "slot_button", sprite = sprite,
       caption = not sprite and (params.id_name(p) or "?") or nil, tooltip = params.id_name(p) })
   end
-
-  local asked
-  if p.type == "number" then asked = not p["not-parametrised"] else asked = p.parameter ~= false end
-  frame.add({ type = "checkbox", state = asked, caption = { "bpd.param-parameter" },
+  row.add({ type = "checkbox", state = asked, caption = { "bpd.param-parameter" },
     tooltip = { "bpd.param-parameter-tooltip" }, tags = { bpd = "param_flag", i = i } })
 
   if p.type == "number" then
-    frame.add({ type = "label", caption = { "bpd.param-variable" }, tooltip = { "bpd.param-variable-tooltip" } })
-    local var = frame.add({ type = "textfield", text = p.variable or "", tags = { bpd = "param_variable", i = i } })
-    var.style.width = 60
-    frame.add({ type = "checkbox", state = p.dependent == true, caption = { "bpd.param-formula" },
-      tooltip = { "bpd.param-formula-tooltip" }, tags = { bpd = "param_dependent", i = i } })
-    local f = frame.add({ type = "textfield", text = p.formula or "", tags = { bpd = "param_formula", i = i } })
-    f.style.width = 140
-    f.enabled = p.dependent == true
+    row.add({ type = "label", caption = { "bpd.param-variable" }, tooltip = { "bpd.param-variable-tooltip" } })
+    local var = row.add({ type = "textfield", text = p.variable or "", tags = { bpd = "param_variable", i = i } })
+    var.style.width = 40
+    var.enabled = asked
+    local dep = row.add({ type = "checkbox", state = p.dependent == true, tags = { bpd = "param_dependent", i = i } })
+    dep.enabled = asked
+    local fl = row.add({ type = "label", caption = { "bpd.param-formula" }, tooltip = { "bpd.param-formula-tooltip" } })
+    fl.enabled = asked and p.dependent == true
+    local f = row.add({ type = "textfield", text = p.formula or "", tags = { bpd = "param_formula", i = i } })
+    f.style.width = 80
+    f.enabled = asked and p.dependent == true
   else
     local items, ids = ingredient_choices(list, i)
     local selected = 1
     for j, id in ipairs(ids) do if id and id == p["ingredient-of"] then selected = j end end
-    local dd = frame.add({ type = "drop-down", items = items, selected_index = selected,
+    local dd = row.add({ type = "drop-down", items = items, selected_index = selected,
       tooltip = { "bpd.param-ingredient-tooltip" }, tags = { bpd = "param_ingredient", i = i } })
-    dd.style.width = 220
+    dd.style.width = 136
+    dd.enabled = asked
   end
 
-  local filler = frame.add({ type = "empty-widget" })
+  local filler = row.add({ type = "empty-widget" })
   filler.style.horizontally_stretchable = true
-  local up = frame.add({ type = "sprite-button", style = "tool_button", sprite = "bpd-arrow-up",
+  local up = row.add({ type = "sprite-button", style = "mini_button", sprite = "bpd-arrow-up",
     tooltip = { "bpd.param-up" }, tags = { bpd = "param_move", i = i, d = -1 } })
   up.enabled = i > 1
-  local down = frame.add({ type = "sprite-button", style = "tool_button", sprite = "bpd-arrow-down",
+  local down = row.add({ type = "sprite-button", style = "mini_button", sprite = "bpd-arrow-down",
     tooltip = { "bpd.param-down" }, tags = { bpd = "param_move", i = i, d = 1 } })
   down.enabled = i < #list
-  if p.type == "number" then
-    frame.add({ type = "sprite-button", style = "tool_button_red", sprite = "utility/trash",
-      tooltip = { "bpd.param-remove" }, tags = { bpd = "param_remove", i = i } })
-  end
+  local handle = row.add({ type = "empty-widget", style = "draggable_space_in_train_schedule" })
+  handle.style.height = 28
+  handle.style.width = 20
+  handle.drag_target = window
 end
 
 -- (Re)draw the window from the player's draft.
-function M.refresh(player)
+function M.refresh(player, focus)
   local draft = draft_of(player)
   local design = draft and designs.get(draft.design_id)
   if not (design and design.tiers[draft.tier]) then
@@ -140,51 +150,45 @@ function M.refresh(player)
 
   local bar = frame.add({ type = "flow", direction = "horizontal", style = "frame_header_flow" })
   bar.drag_target = frame
-  bar.add({ type = "label", caption = { "bpd.param-title", design.name, draft.tier }, style = "frame_title",
-    ignored_by_interaction = true })
+  bar.add({ type = "label", caption = { "bpd.param-title" }, style = "frame_title", ignored_by_interaction = true })
   local drag = bar.add({ type = "empty-widget", style = "draggable_space_header", ignored_by_interaction = true })
   drag.style.horizontally_stretchable = true
   drag.style.height = 24
+  drag.style.right_margin = 4
   bar.add({ type = "sprite-button", style = "frame_action_button", sprite = "utility/close",
     tooltip = { "bpd.close" }, tags = { bpd = "param_close" } })
 
-  local inner = frame.add({ type = "frame", style = "inside_shallow_frame", direction = "vertical" })
+  local inner = frame.add({ type = "frame", style = "inside_deep_frame", direction = "vertical" })
   local head = inner.add({ type = "frame", style = "subheader_frame", direction = "horizontal" })
   head.style.horizontally_stretchable = true
-  head.add({ type = "label", caption = { "bpd.param-order" }, tooltip = { "bpd.param-order-tooltip" } })
+  head.style.left_padding = 8
+  head.add({ type = "label", caption = { "bpd.param-order" }, tooltip = { "bpd.param-order-tooltip", design.name, draft.tier } })
 
   local list = draft.list
   local body = inner.add({ type = "flow", direction = "vertical" })
-  body.style.padding = 8
-  body.style.vertical_spacing = 8
+  body.style.padding = 12
   if #list == 0 then
     local l = body.add({ type = "label", caption = { "bpd.param-empty" } })
     l.style.single_line = false
     l.style.maximal_width = 700
   else
-    local scroll = body.add({ type = "scroll-pane", style = "scroll_pane_in_shallow_frame", direction = "vertical" })
-    scroll.style.maximal_height = 560
-    scroll.style.minimal_width = 900
-    for i = 1, #list do add_row(scroll, list, i) end
+    local scroll = body.add({ type = "scroll-pane", style = "deep_scroll_pane", direction = "vertical",
+      horizontal_scroll_policy = "never" })
+    scroll.style.maximal_height = 640
+    scroll.style.minimal_width = 880
+    scroll.style.padding = 4
+    for i = 1, #list do add_row(scroll, list, i, frame) end
+    -- Redrawing starts the list at the top again: bring back the row the player was working on.
+    local target = focus and scroll.children[focus]
+    if target then scroll.scroll_to_element(target, "top-third") end
   end
 
-  local add = body.add({ type = "flow", direction = "horizontal" })
-  add.style.vertical_align = "center"
-  add.style.horizontal_spacing = 8
-  add.add({ type = "label", caption = { "bpd.param-add-number" }, tooltip = { "bpd.param-add-number-tooltip" } })
-  local num = add.add({ type = "textfield", numeric = true, allow_decimal = true, allow_negative = true,
-    text = draft.new_number or "", tooltip = { "bpd.param-add-number-tooltip" }, tags = { bpd = "param_new_number" } })
-  num.style.width = 70
-  add.add({ type = "sprite-button", style = "tool_button", sprite = "utility/add",
-    tooltip = { "bpd.param-add-number-tooltip" }, tags = { bpd = "param_add_number" } })
-
   local buttons = frame.add({ type = "flow", direction = "horizontal", style = "dialog_buttons_horizontal_flow" })
-  buttons.add({ type = "button", caption = { "bpd.cancel" }, style = "back_button", tags = { bpd = "param_close" } })
   local fill = buttons.add({ type = "empty-widget", style = "draggable_space" })
   fill.style.horizontally_stretchable = true
   fill.style.height = 32
   fill.drag_target = frame
-  buttons.add({ type = "button", caption = { "bpd.param-save" }, style = "confirm_button",
+  buttons.add({ type = "sprite-button", style = "item_and_count_select_confirm", sprite = "utility/check_mark",
     tooltip = { "bpd.param-save-tooltip" }, tags = { bpd = "param_save" } })
   player.opened = frame
 end
@@ -199,9 +203,10 @@ function M.open(player, design, tier)
     storage.ui[player.index] = { search = "", refs = {} }
     u = storage.ui[player.index]
   end
-  -- The game's rows for the tier's latest blueprint, with what was set up before laid over them.
-  local list = params.merge(params.read(cell.export or "") or {}, cell.parameters or {})
-  u.param_draft = { design_id = design.id, tier = tier, list = deepcopy(list) }
+  -- Every thing and number the tier's latest blueprint offers, with what was set up before (in its order) first.
+  local text = cell.export and params.decode(cell.export)
+  local list = params.rows(params.derive(text), params.merge(params.read(cell.export or "") or {}, cell.parameters or {}))
+  u.param_draft = { design_id = design.id, tier = tier, list = list }
   M.refresh(player)
 end
 
@@ -222,7 +227,8 @@ local function save(player, draft)
     if p["ingredient-of"] and not seen[p["ingredient-of"]] then p["ingredient-of"] = nil end
     if p.id then seen[params.id_name(p)] = true end
   end
-  cell.parameters = (#draft.list > 0) and deepcopy(draft.list) or nil
+  local list = params.to_save(draft.list)
+  cell.parameters = (#list > 0) and list or nil
   local saved = designs.save(design, draft.tier, player.force)
   close(player)
   if not saved then
@@ -230,7 +236,7 @@ local function save(player, draft)
     return
   end
   local back = params.read(cell.export)
-  if back and not params.keeps_names(back, draft.list) then
+  if back and not params.keeps_names(back, list) then
     player.print({ "bpd.params-write-failed", "names missing after saving" })
   else
     player.print({ "bpd.param-saved", design.name, draft.tier })
@@ -256,23 +262,7 @@ function M.on_click(event)
   elseif action == "param_move" then
     local i, j = tags.i, tags.i + tags.d
     if list[i] and list[j] then list[i], list[j] = list[j], list[i] end
-    M.refresh(player)
-  elseif action == "param_remove" then
-    if list[tags.i] and list[tags.i].type == "number" then table.remove(list, tags.i) end
-    M.refresh(player)
-  elseif action == "param_add_number" then
-    local text = draft.new_number or ""
-    if tonumber(text) then
-      for _, p in ipairs(list) do
-        if p.type == "number" and tonumber(p.number) == tonumber(text) then
-          player.print({ "bpd.param-err-number-listed", text })
-          return true
-        end
-      end
-      list[#list + 1] = { type = "number", number = text, name = "" }
-      draft.new_number = nil
-      M.refresh(player)
-    end
+    M.refresh(player, list[j] and j or i)
   else
     return false
   end
@@ -282,11 +272,6 @@ end
 function M.on_text_changed(event)
   local el = event.element
   local tags = el.tags
-  if tags and tags.bpd == "param_new_number" then
-    local draft = draft_of(game.get_player(event.player_index))
-    if draft then draft.new_number = el.text end
-    return true
-  end
   if not (tags and tags.bpd and tags.i) then return false end
   local draft = draft_of(game.get_player(event.player_index))
   local p = draft and draft.list[tags.i]
@@ -310,9 +295,10 @@ function M.on_checked_state_changed(event)
   if tags.bpd == "param_flag" then
     if p.type == "number" then p["not-parametrised"] = (not el.state) or nil
     else p.parameter = el.state end
+    M.refresh(player, tags.i)   -- the fields that only apply to a parameter follow the checkbox
   elseif tags.bpd == "param_dependent" then
     p.dependent = el.state or nil
-    M.refresh(player)   -- the formula field follows the checkbox
+    M.refresh(player, tags.i)   -- the formula field follows the checkbox
   else
     return false
   end

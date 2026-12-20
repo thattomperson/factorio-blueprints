@@ -255,6 +255,160 @@ function M.keeps_names(read_back, list)
   return true
 end
 
+---------------------------------------------------------------------------------------------------
+-- The rows of the parametrisation window
+
+-- Fields of a blueprint entity that never hold a thing or number a player would parametrise.
+local SKIP = {
+  position = true, entity_number = true, direction = true, index = true, wires = true, mirror = true,
+  orientation = true, tags = true, items = true, color = true, quality = true, comparator = true,
+  type = true, version = true, ["recipe_quality"] = true,
+}
+local SIGNAL_TYPES = { item = true, fluid = true, virtual = true, recipe = true, entity = true }
+
+local function known_thing(name)
+  if not prototypes then return true end
+  return (prototypes.item and prototypes.item[name]) or (prototypes.fluid and prototypes.fluid[name])
+    or (prototypes.recipe and prototypes.recipe[name]) or (prototypes.virtual_signal and prototypes.virtual_signal[name])
+    or (prototypes.entity and prototypes.entity[name]) and true or false
+end
+
+-- Text for a number the way the game writes it in a parameter row.
+function M.number_text(v)
+  if v == math.floor(v) and math.abs(v) < 2 ^ 53 then return string.format("%d", v) end
+  return tostring(v)
+end
+
+-- Fields the game reads before the rest of their table (a train stop's name before its limit; a condition left to
+-- right, then its output).
+local FIRST = { station = 0, first_signal = 1, first_constant = 2, second_signal = 3, second_constant = 4, constant = 5,
+  output_signal = 6 }
+
+local function sorted_keys(t)
+  local keys = {}
+  for k in pairs(t) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b)
+    if type(a) ~= type(b) then return type(a) == "number" end
+    local fa, fb = FIRST[a] or 99, FIRST[b] or 99
+    if fa ~= fb then return fa < fb end
+    return a < b
+  end)
+  return keys
+end
+
+-- Signals that stand for "many signals" rather than one thing; the game doesn't offer them as parameters.
+local SPECIAL = { ["signal-each"] = true, ["signal-everything"] = true, ["signal-anything"] = true }
+local function special(name)
+  if SPECIAL[name] then return true end
+  local vs = prototypes and prototypes.virtual_signal and prototypes.virtual_signal[name]
+  return vs and vs.special or false
+end
+
+-- Rich text tags that name a thing ("[item=iron-plate]" in a train stop's name, say) and their signal type.
+local RICH = { item = "item", fluid = "fluid", ["virtual-signal"] = "virtual", recipe = "recipe", entity = "entity" }
+
+-- Every thing (item, fluid, recipe, signal...) and number in a blueprint's entities that the game's
+-- parametrisation window offers, once each, in the order the game meets them (entity by entity, field by
+-- field), as default rows: things unticked (placeholders ticked), numbers not parametrised.
+function M.derive(text)
+  if not text then return {} end
+  local ok, data = pcall(helpers.json_to_table, text)
+  local bp = ok and type(data) == "table" and data.blueprint
+  if type(bp) ~= "table" then return {} end
+  local entities = {}
+  for _, e in pairs(bp.entities or {}) do entities[#entities + 1] = e end
+  table.sort(entities, function(a, b) return (a.entity_number or 0) < (b.entity_number or 0) end)
+
+  local rows, seen = {}, {}
+  local function add_id(name, signal_type)
+    if seen[name] or special(name) or not known_thing(name) then return end
+    seen[name] = true
+    local row = { type = "id", id = name, parameter = M.is_placeholder(name) }
+    if signal_type then row.signal_type = signal_type end
+    rows[#rows + 1] = row
+  end
+  local function add_number(v)
+    local text = M.number_text(v)
+    if seen["#" .. text] then return end
+    seen["#" .. text] = true
+    rows[#rows + 1] = { type = "number", number = text, ["not-parametrised"] = true }
+  end
+  local function walk(t, top)
+    -- a signal: { type?, name }
+    if not top and type(t.name) == "string" and (t.type == nil or SIGNAL_TYPES[t.type]) then
+      add_id(t.name, t.type)
+    end
+    for _, k in ipairs(sorted_keys(t)) do
+      local v = t[k]
+      if not SKIP[k] and k ~= "name" then
+        if type(v) == "table" then
+          walk(v, false)
+        elseif type(v) == "number" then
+          add_number(v)
+        elseif type(v) == "string" and k == "recipe" then
+          add_id(v, "recipe")
+        elseif type(v) == "string" then
+          for kind, name in v:gmatch("%[([%a%-]+)=([^%],]+)") do
+            if RICH[kind] then add_id(name, RICH[kind]) end
+          end
+        end
+      end
+    end
+  end
+  for _, e in ipairs(entities) do
+    if e.name ~= "bpd-marker" then walk(e, true) end
+  end
+  return rows
+end
+
+-- Does a row carry anything beyond the game's defaults (so it has to be saved)?
+function M.meaningful(p)
+  if (p.name or "") ~= "" or p.variable or p.formula or p.dependent or p["ingredient-of"] then return true end
+  if p.type == "number" then return not p["not-parametrised"] end
+  if M.is_placeholder(M.id_name(p)) then return p.parameter == false end
+  return p.parameter == true
+end
+
+-- The window's rows: the saved rows first, in their (evaluation) order, then every other thing and number the
+-- blueprint offers, in the order they come up. `derived` from M.derive, `saved` = the tier's list.
+function M.rows(derived, saved)
+  local out, have = {}, {}
+  local by_key = {}
+  for _, p in ipairs(derived or {}) do by_key[M.key(p)] = p end
+  for _, p in ipairs(saved or {}) do
+    local k = M.key(p)
+    if not have[k] and (by_key[k] or M.meaningful(p)) then
+      have[k] = true
+      local row = deepcopy(p)
+      if row.type == "id" and row.parameter == nil then row.parameter = true end
+      if row.type == "number" and row["not-parametrised"] == nil and not M.meaningful(row) then row["not-parametrised"] = true end
+      if by_key[k] and by_key[k].signal_type then row.signal_type = by_key[k].signal_type end
+      out[#out + 1] = row
+    end
+  end
+  for _, p in ipairs(derived or {}) do
+    local k = M.key(p)
+    if not have[k] then
+      have[k] = true
+      out[#out + 1] = deepcopy(p)
+    end
+  end
+  return out
+end
+
+-- The rows worth saving, without the window's own fields.
+function M.to_save(rows)
+  local out = {}
+  for _, p in ipairs(rows or {}) do
+    if M.meaningful(p) then
+      local e = deepcopy(p)
+      e.signal_type = nil
+      out[#out + 1] = e
+    end
+  end
+  return out
+end
+
 -- A short fingerprint of a list, to tell whether a player changed a blueprint's parametrisation since we
 -- saved it (the marker carries it as bpd_ph).
 function M.digest(list)
@@ -280,7 +434,7 @@ local STRUCTURAL = {
 local function numbers_of(list)
   local set = {}
   for _, p in ipairs(list or {}) do
-    if p.type == "number" and tonumber(p.number) then set[tonumber(p.number)] = true end
+    if p.type == "number" and tonumber(p.number) and not p["not-parametrised"] then set[tonumber(p.number)] = true end
   end
   return set
 end
