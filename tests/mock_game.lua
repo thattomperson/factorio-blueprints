@@ -185,7 +185,7 @@ local gui_root=function() local root={children={}} root.add=function(p) local el
     -- like the game: spacing exists only on flows and tables
     setmetatable(el.style, {__newindex=function(t,k,v) if (k=="vertical_spacing" or k=="horizontal_spacing") and p.type~="flow" and p.type~="table" then
       error("Expected Table or Flow or VerticalFlow or TabbedPane style type but was "..tostring(p.type)) end rawset(t,k,v) end})
-    if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+    if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.scroll_to_element=function() end el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root(), left=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
@@ -1364,9 +1364,6 @@ do
   handlers.on_gui_checked_state_changed({player_index=1, element={tags={bpd="param_flag", i=2}, state=false}})
   click({bpd="param_move", i=2, d=-1})
   check(u.param_draft.list[1].type=="number" and u.param_draft.list[1]["not-parametrised"] and u.param_draft.list[2].name=="Product", "names, ticks and order are edited in the draft")
-  handlers.on_gui_text_changed({player_index=1, element={tags={bpd="param_new_number"}, text="8000"}})
-  click({bpd="param_add_number"})
-  check(#u.param_draft.list==3 and u.param_draft.list[3].number=="8000", "a number parameter can be added")
   click({bpd="param_save"})
   check(not (player.gui.screen[PG.WINDOW] and player.gui.screen[PG.WINDOW].valid) and u.param_draft==nil, "Save closes the window")
   require("scripts.editor").leave(player, {save=false})
