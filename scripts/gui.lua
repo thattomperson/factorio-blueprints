@@ -937,7 +937,9 @@ function M.refresh_rates(player)
     string.format("%d", math.floor(secs + 0.5)) }, tooltip = { "bpd.rates-tooltip" } })
   status.style.single_line = false
   status.style.maximal_width = 260
+  -- Spacing can only be set on flows and tables, not frames: space the sections with a flow inside.
   local inner = frame.add({ type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical" })
+    .add({ type = "flow", direction = "vertical" })
   inner.style.vertical_spacing = 6
   rate_section(inner, { "bpd.rates-fixtures" }, { "bpd.rates-in" }, { "bpd.rates-out" }, fixtures, "input", "output",
     { "bpd.rates-no-fixtures" })
@@ -962,6 +964,7 @@ local function confirm_dialog(player, name, title, preview, lines, cancel_tags, 
   local frame = screen_frame(player, name)
   titlebar(frame, title)
   local body = frame.add({ type = "frame", style = "inside_shallow_frame_with_padding", direction = "horizontal" })
+    .add({ type = "flow", direction = "horizontal" })   -- spacing can only be set on a flow, not a frame
   body.style.horizontal_spacing = 12
   if preview then add_camera(body, preview.design, preview.tier, 128, 128) end
   local text = body.add({ type = "flow", direction = "vertical" })
