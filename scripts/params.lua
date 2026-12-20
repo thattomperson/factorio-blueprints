@@ -96,21 +96,41 @@ function M.complete(list, used)
 end
 
 -- Write `list` into a freshly captured blueprint held by an item stack (one that has no list yet, as
--- create_blueprint makes them). Returns true if done.
-function M.write(stack, list)
-  if M.none(list) then return true end
+-- create_blueprint makes them). `patch(text)`, if given, may change the rest of the JSON in the same go.
+-- Returns true, or false and why not (for the log).
+function M.write(stack, list, patch)
+  if M.none(list) and not patch then return true end
   local export = export_of(stack)
   local text = M.decode(export)
-  if not text then return false end
-  local ok, json = pcall(helpers.table_to_json, list)
-  if not (ok and type(json) == "string") then return false end
-  local head, n = text:gsub('^(%s*{%s*"blueprint"%s*:%s*{)', function(h) return h .. '"parameters":' .. json .. "," end, 1)
-  if n ~= 1 then return false end
-  local new = encode(head)
-  if not new then return false end
-  if stack.import_stack(new) ~= 0 then
+  if not text then return false, "could not decode the blueprint" end
+  if not M.none(list) then
+    local ok, json = pcall(helpers.table_to_json, list)
+    if not (ok and type(json) == "string") then return false, "could not encode the list: " .. tostring(json) end
+    local n
+    text, n = text:gsub('^(%s*{%s*"blueprint"%s*:%s*{)', function(h) return h .. '"parameters":' .. json .. "," end, 1)
+    if n ~= 1 then return false, "unexpected blueprint JSON: " .. text:sub(1, 40) end
+  end
+  if patch then text = patch(text) end
+  local new = encode(text)
+  if not new then return false, "could not encode the blueprint" end
+  local result = stack.import_stack(new)
+  if result == 1 or not stack.is_blueprint_setup() then
     stack.import_stack(export)   -- put the blueprint back as it was
-    return false
+    return false, "the game refused the blueprint (" .. tostring(result) .. ")"
+  end
+  return true
+end
+
+-- Does a blueprint's list (as read back) keep every name of `list`?
+function M.keeps_names(read_back, list)
+  local names = {}
+  for _, p in ipairs(read_back or {}) do
+    local key = p.type == "number" and ("#" .. tostring(p.number)) or tostring(p.id)
+    names[key] = p.name or ""
+  end
+  for _, p in ipairs(list or {}) do
+    local key = p.type == "number" and ("#" .. tostring(p.number)) or tostring(p.id)
+    if (p.name or "") ~= "" and names[key] ~= p.name then return false end
   end
   return true
 end

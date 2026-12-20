@@ -390,22 +390,17 @@ function M.on_player_setup_blueprint(event)
     local index = designs.own_marker_index(entities)
     if index then
       local origin = designs.contain_marker(bp, entities, index)
-      bp.set_blueprint_entity_tags(index, designs.marker_tags(design, cell.tier, cell.version, origin))
-      designer_cell = { design = design, cell = cell, index = index, origin = origin }
+      bp.set_blueprint_entity_tags(index, designs.marker_tags(design, cell.tier, cell.version, origin, 0))
+      designer_cell = cell
     end
   end
   -- A blueprint made by hand on the designer gets the same display panels as a saved one. Pasted back on the
   -- designer, the panels turn into the test fixtures again.
   testing.strip_blueprint(bp)
-  -- ...and the tier's parametrisation, when the player blueprinted the whole marker along with it.
-  local d = designer_cell
-  if d and d.cell.parameters and bp.object_name == "LuaItemStack" then
-    local text = params.decode(bp.export_stack())
-    local list = text and params.complete(d.cell.parameters, params.used(text))
-    if list and #list > 0 and params.write(bp, list) then
-      local ph = params.digest(params.read(bp) or list)
-      bp.set_blueprint_entity_tags(d.index, designs.marker_tags(d.design, d.cell.tier, d.cell.version, d.origin, ph))
-    end
+  -- ...and the tier's parametrisation, when the player blueprinted the whole marker along with it. Last, so
+  -- nothing changes the blueprint after it.
+  if designer_cell and designer_cell.parameters and bp.object_name == "LuaItemStack" then
+    designs.write_parameters(bp, designer_cell, true)
   end
 end
 

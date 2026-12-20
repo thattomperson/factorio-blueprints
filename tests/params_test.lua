@@ -9,7 +9,8 @@ local function stack_of(json)
   local st = { object_name = "LuaItemStack" }
   st.data = "0" .. helpers.encode_string(json)
   st.export_stack = function() return st.data end
-  st.import_stack = function(s) if not helpers.decode_string(s:sub(2)) then return -1 end st.data = s return 0 end
+  st.import_stack = function(s) if not helpers.decode_string(s:sub(2)) then return 1 end st.data = s return 0 end
+  st.is_blueprint_setup = function() return true end
   return st
 end
 
@@ -50,4 +51,13 @@ check(e.filters[1].name == "iron-plate" and e.stack_size_override == 3 and e.pos
   "resolving puts the copy's values into a copy of the snapshot entity")
 local none, missing = params.resolve({ name = "assembling-machine-1", recipe = "parameter-0", position = { x = 0, y = 0 } }, found)
 check(none == nil and missing == "parameter-0", "an unknown value is reported instead of building a placeholder")
+-- The marker's bpd_ph tag is patched in the same JSON pass, after the list.
+local tagged = stack_of('{"blueprint":{"entities":[{"entity_number":1,"name":"bpd-marker","position":{"x":0.5,"y":0.5},"tags":{"bpd_design":1,"bpd_ph":0}},' ..
+  '{"entity_number":2,"name":"inserter","position":{"x":1.5,"y":0.5},"filters":[{"index":1,"name":"parameter-0"}]}],"item":"blueprint"}}')
+check(params.write(tagged, list), "write the list")
+check(params.write(tagged, nil, function(t) return (t:gsub('"bpd_ph"%s*:%s*0([,}])', '"bpd_ph":12345%1', 1)) end), "patch the tag")
+local text = params.decode(tagged.export_stack())
+check(text:find('"bpd_ph":12345', 1, true) and #params.read(tagged) == 3, "the tag is patched and the list kept")
+check(params.keeps_names(params.read(tagged), list), "names are kept")
+check(not params.keeps_names({ { type = "id", id = "parameter-0" } }, list), "a lost name is noticed")
 print("params passed")
