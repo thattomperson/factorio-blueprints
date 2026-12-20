@@ -552,7 +552,7 @@ local warned = {}
 function M.write_parameters(stack, cell, partial)
   local text = params.decode(stack.export_stack())
   if not text then return nil end   -- unreadable: keep what we have
-  local list = params.complete(cell.parameters, params.used(text))
+  local list = params.prune(params.complete(cell.parameters, params.used(text)), text)
 
   local function fail(why)
     log("blueprint-designer: could not save the blueprint parameters: " .. why)
@@ -568,7 +568,7 @@ function M.write_parameters(stack, cell, partial)
   -- The list as the blueprint now holds it: the game's own rows with ours laid over them.
   local back = params.read(stack) or list
   if #list > 0 and not params.keeps_names(back, list) then
-    fail("the game dropped the names: " .. serpent.line(back, { comment = false }))
+    fail("the game dropped names, variables or formulas: " .. serpent.line(back, { comment = false }))
   end
   if not partial then
     cell.parameters = (#back > 0) and back or nil

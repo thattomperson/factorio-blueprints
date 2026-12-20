@@ -112,4 +112,15 @@ local rows = params.rows(derived, saved)
 check(#rows == 10 and rows[1].name == "Threshold" and rows[2].name == "Plate" and rows[3].id == "parameter-0", "saved rows come first, in their order")
 local to_save = params.to_save(rows)
 check(#to_save == 2 and to_save[1].name == "Threshold" and to_save[2].parameter == true, "only rows with something set up are saved")
+-- The game lists only rows with something set up (Thomas's vanilla blueprint: just the placeholder). A number
+-- with a formula must survive the merge even though the game doesn't list it.
+local game_only = { { type = "id", name = "Item To Request", id = "parameter-0" } }
+local mine = { { type = "number", number = "48", variable = "n", dependent = true, formula = "n*2" },
+  { type = "id", id = "parameter-0", name = "Item To Request" } }
+local m = params.merge(game_only, mine)
+check(#m == 2 and m[1].formula == "n*2" and m[1].variable == "n" and m[2].name == "Item To Request",
+  "a number's formula is kept when the game's list doesn't have the number")
+local pruned = params.prune({ { type = "number", number = "48", formula = "x" }, { type = "number", number = "777", formula = "y" },
+  { type = "id", id = "parameter-1", name = "P1" } }, bpjson)
+check(#pruned == 2 and pruned[1].number == "48" and pruned[2].id == "parameter-1", "rows for numbers the blueprint no longer uses are dropped")
 print("params passed")
