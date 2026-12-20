@@ -87,7 +87,7 @@ local function add_row(parent, list, i, window)
     asked = not p["not-parametrised"]
     local v = row.add({ type = "textfield", text = p.number or "", numeric = true, allow_decimal = true,
       allow_negative = true, tags = { bpd = "param_number", i = i }, tooltip = { "bpd.param-number-tooltip" } })
-    v.style.width = 50
+    v.style.width = 64
     v.enabled = false   -- the number the blueprint uses; it is what gets replaced
   else
     asked = p.parameter ~= false

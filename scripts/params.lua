@@ -279,19 +279,37 @@ function M.number_text(v)
   return tostring(v)
 end
 
+-- Fields the game reads before the rest of their table (a train stop's name before its limit; a condition left to
+-- right, then its output).
+local FIRST = { station = 0, first_signal = 1, first_constant = 2, second_signal = 3, second_constant = 4, constant = 5,
+  output_signal = 6 }
+
 local function sorted_keys(t)
   local keys = {}
   for k in pairs(t) do keys[#keys + 1] = k end
   table.sort(keys, function(a, b)
-    if type(a) == type(b) then return a < b end
-    return type(a) == "number"
+    if type(a) ~= type(b) then return type(a) == "number" end
+    local fa, fb = FIRST[a] or 99, FIRST[b] or 99
+    if fa ~= fb then return fa < fb end
+    return a < b
   end)
   return keys
 end
 
+-- Signals that stand for "many signals" rather than one thing; the game doesn't offer them as parameters.
+local SPECIAL = { ["signal-each"] = true, ["signal-everything"] = true, ["signal-anything"] = true }
+local function special(name)
+  if SPECIAL[name] then return true end
+  local vs = prototypes and prototypes.virtual_signal and prototypes.virtual_signal[name]
+  return vs and vs.special or false
+end
+
+-- Rich text tags that name a thing ("[item=iron-plate]" in a train stop's name, say) and their signal type.
+local RICH = { item = "item", fluid = "fluid", ["virtual-signal"] = "virtual", recipe = "recipe", entity = "entity" }
+
 -- Every thing (item, fluid, recipe, signal...) and number in a blueprint's entities that the game's
--- parametrisation window offers, in the order they come up (entity by entity), as default rows: things
--- unticked (placeholders ticked), numbers not parametrised.
+-- parametrisation window offers, once each, in the order the game meets them (entity by entity, field by
+-- field), as default rows: things unticked (placeholders ticked), numbers not parametrised.
 function M.derive(text)
   if not text then return {} end
   local ok, data = pcall(helpers.json_to_table, text)
@@ -301,22 +319,19 @@ function M.derive(text)
   for _, e in pairs(bp.entities or {}) do entities[#entities + 1] = e end
   table.sort(entities, function(a, b) return (a.entity_number or 0) < (b.entity_number or 0) end)
 
-  -- Entity by entity, its things first and then its numbers, as the game's window lists them.
   local rows, seen = {}, {}
-  local ids, nums = {}, {}
   local function add_id(name, signal_type)
-    if seen[name] or not known_thing(name) then return end
+    if seen[name] or special(name) or not known_thing(name) then return end
     seen[name] = true
-    local row = { type = "id", id = name }
-    if M.is_placeholder(name) then row.parameter = true else row.parameter = false end
-    ids[#ids + 1] = row
+    local row = { type = "id", id = name, parameter = M.is_placeholder(name) }
     if signal_type then row.signal_type = signal_type end
+    rows[#rows + 1] = row
   end
   local function add_number(v)
     local text = M.number_text(v)
     if seen["#" .. text] then return end
     seen["#" .. text] = true
-    nums[#nums + 1] = { type = "number", number = text, ["not-parametrised"] = true }
+    rows[#rows + 1] = { type = "number", number = text, ["not-parametrised"] = true }
   end
   local function walk(t, top)
     -- a signal: { type?, name }
@@ -325,24 +340,23 @@ function M.derive(text)
     end
     for _, k in ipairs(sorted_keys(t)) do
       local v = t[k]
-      if not SKIP[k] and not (top and k == "name") then
+      if not SKIP[k] and k ~= "name" then
         if type(v) == "table" then
           walk(v, false)
         elseif type(v) == "number" then
           add_number(v)
         elseif type(v) == "string" and k == "recipe" then
           add_id(v, "recipe")
+        elseif type(v) == "string" then
+          for kind, name in v:gmatch("%[([%a%-]+)=([^%],]+)") do
+            if RICH[kind] then add_id(name, RICH[kind]) end
+          end
         end
       end
     end
   end
   for _, e in ipairs(entities) do
-    if e.name ~= "bpd-marker" then
-      ids, nums = {}, {}
-      walk(e, true)
-      for _, r in ipairs(ids) do rows[#rows + 1] = r end
-      for _, r in ipairs(nums) do rows[#rows + 1] = r end
-    end
+    if e.name ~= "bpd-marker" then walk(e, true) end
   end
   return rows
 end

@@ -92,20 +92,24 @@ local bpjson = '{"blueprint":{"entities":[' ..
     '{"index":2,"type":"item","name":"parameter-1","quality":"normal","comparator":"=","count":1},' ..
     '{"index":3,"type":"item","name":"copper-plate","quality":"normal","comparator":"=","count":8000}]}]}}},' ..
   '{"entity_number":3,"name":"decider-combinator","position":{"x":3,"y":0.5},"control_behavior":{"decider_conditions":{"conditions":[' ..
-    '{"first_signal":{"type":"virtual","name":"signal-A"},"constant":546,"comparator":">"}]}}}],"item":"blueprint"}}'
+    '{"first_signal":{"type":"virtual","name":"signal-A"},"constant":546,"comparator":">"}]}}},' ..
+  '{"entity_number":4,"name":"arithmetic-combinator","position":{"x":5,"y":0.5},"control_behavior":{"arithmetic_conditions":' ..
+    '{"first_signal":{"type":"virtual","name":"signal-each"},"second_constant":1,"operation":"*","output_signal":{"type":"virtual","name":"signal-each"}}}},' ..
+  '{"entity_number":5,"name":"train-stop","position":{"x":7,"y":0.5},"station":"[item=parameter-0] [virtual-signal=down-arrow]","manual_trains_limit":4}],"item":"blueprint"}}'
 local derived = params.derive(bpjson)
 local order = {}
 for _, r in ipairs(derived) do order[#order + 1] = r.type == "number" and r.number or r.id end
 print("    rows: " .. table.concat(order, ", "))
-check(#derived == 8, "every thing and number shows up once, the marker and positions do not")
-check(table.concat(order, ",") == "parameter-0,parameter-1,copper-plate,48,1,8000,signal-A,546", "rows come entity by entity, things before numbers, like the game's window")
+check(#derived == 10, "every thing and number shows up once, the marker and positions do not")
+check(table.concat(order, ",") == "parameter-0,48,parameter-1,1,copper-plate,8000,signal-A,546,down-arrow,4",
+  "rows come in the order the game meets them; each/everything signals are left out; rich text names count")
 local function row(key) for _, r in ipairs(derived) do if params.key(r) == key then return r end end end
 check(row("parameter-0").parameter == true and row("copper-plate").parameter == false and row("signal-A").signal_type == "virtual",
   "placeholders start ticked, real things unticked")
 check(row("#546")["not-parametrised"] == true and row("#8000") ~= nil, "numbers start as not parametrised")
 local saved = { { type = "number", number = "546", name = "Threshold" }, { type = "id", id = "copper-plate", parameter = true, name = "Plate" } }
 local rows = params.rows(derived, saved)
-check(#rows == 8 and rows[1].name == "Threshold" and rows[2].name == "Plate" and rows[3].id == "parameter-0", "saved rows come first, in their order")
+check(#rows == 10 and rows[1].name == "Threshold" and rows[2].name == "Plate" and rows[3].id == "parameter-0", "saved rows come first, in their order")
 local to_save = params.to_save(rows)
 check(#to_save == 2 and to_save[1].name == "Threshold" and to_save[2].parameter == true, "only rows with something set up are saved")
 print("params passed")
