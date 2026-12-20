@@ -108,6 +108,7 @@ script.on_event(defines.events.on_pre_build, instances.on_pre_build)
 script.on_event(defines.events.on_entity_cloned, instances.on_entity_cloned)   -- nested copies in a new tier
 script.on_event(defines.events.on_object_destroyed, instances.on_object_destroyed)
 script.on_event(defines.events.on_player_setup_blueprint, instances.on_player_setup_blueprint)
+script.on_event(defines.events.on_player_configured_blueprint, editor.on_parameters_closed)
 script.on_event(defines.events.on_marked_for_deconstruction, editor.on_marked_for_deconstruction)
 script.on_event(defines.events.on_marked_for_upgrade, editor.on_marked_for_upgrade)
 script.on_nth_tick(30, editor.on_nth_tick)
