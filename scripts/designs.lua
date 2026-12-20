@@ -336,7 +336,9 @@ function M.adopt_parameters(player, design, tier, blueprint, tags)
   local cell = design.tiers[tier]
   local held = cell and params.read(blueprint)
   if not held then return nil end
-  if params.digest(held) == ((tags and tags.bpd_ph) or params.digest({})) then return nil end
+  local ph = tags and tags.bpd_ph
+  if not ph or ph == 0 then ph = params.digest({}) end
+  if params.digest(held) == ph then return nil end
   if (tags and tags.bpd_version) ~= cell.version then return "old" end
 
   local surface = surf.prepare_cell(cell, design, player.force)
@@ -525,30 +527,51 @@ function M.save(design, tier, force)
   end
 
   local origin = marker_index and contain_marker(stack, entities, marker_index)
-  local ph = M.write_parameters(stack, cell)
   if marker_index then
-    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version, origin, ph))
+    -- bpd_ph = 0 for now: write_parameters fills it in, as the last change made to the blueprint.
+    stack.set_blueprint_entity_tags(marker_index, M.marker_tags(design, tier, cell.version, origin, 0))
   end
   stack.label = design.name .. " T" .. tier
+  M.write_parameters(stack, cell)
   cell.export = stack.export_stack()
   return stack, changed
 end
 
 -- Write a cell's parametrisation into a blueprint just captured from it, after bringing the list up to date
--- with the placeholders the blueprint uses. Returns the digest to tag its marker with (nil if it has none).
-function M.write_parameters(stack, cell)
+-- with the placeholders the blueprint uses, and put its digest in the marker's bpd_ph tag (which must already
+-- be there, as 0). This must be the last change made to the blueprint: changing its entities through the API
+-- afterwards could make the game rebuild the list from scratch, without the names.
+-- Returns the digest (nil if there is no list).
+local warned = {}
+-- `partial`: the blueprint holds only part of the cell (made by hand), so the cell's list is left as it is.
+function M.write_parameters(stack, cell, partial)
   local text = params.decode(stack.export_stack())
   if not text then return nil end   -- unreadable: keep what we have
   local list = params.complete(cell.parameters, params.used(text))
-  cell.parameters = (#list > 0) and list or nil
-  cell.parameter_sets = cell.parameter_sets or {}
-  cell.parameter_sets[cell.version] = cell.parameters
-  if not cell.parameters then return nil end
-  if not params.write(stack, list) then
-    log("blueprint-designer: could not write the parametrisation into a blueprint")
-    return nil
+  if not partial then
+    cell.parameters = (#list > 0) and list or nil
+    cell.parameter_sets = cell.parameter_sets or {}
+    cell.parameter_sets[cell.version] = cell.parameters
   end
-  return params.digest(params.read(stack) or list)
+  if #list == 0 then return nil end
+
+  local function fail(why)
+    log("blueprint-designer: could not save the blueprint parameters: " .. why)
+    if not warned[why] then
+      warned[why] = true
+      game.print({ "bpd.params-write-failed", why })
+    end
+  end
+  local ok, why = params.write(stack, list)
+  if not ok then fail(why) return nil end
+  local back = params.read(stack)
+  if not params.keeps_names(back, list) then
+    fail("the game dropped the names: " .. serpent.line(back or {}, { comment = false }))
+  end
+  local ph = params.digest(back or list)
+  ok, why = params.write(stack, nil, function(t) return (t:gsub('"bpd_ph"%s*:%s*0([,}])', '"bpd_ph":' .. ph .. "%1", 1)) end)
+  if not ok then fail(why) return nil end
+  return ph
 end
 
 -- Give the player the latest saved blueprint of a design tier in their cursor.

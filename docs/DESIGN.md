@@ -233,11 +233,16 @@ the blueprint string; the runtime API can't read or write it. scripts/params.lua
 
 * The designer holds the entities as the blueprint does: with their placeholders (`parameter-<n>` items,
   recipes, fluids, signals). The list is kept per cell (`cell.parameters`, plus `cell.parameter_sets[version]`).
+* Writing the list is the last change made to a saved blueprint (tags and label first, bpd_ph patched into the
+  JSON in the same way), in case changing entities through the API afterwards makes the game rebuild the list.
+  A failure is logged and printed once.
 * Every save writes the list into the blueprint, after dropping entries for placeholders nothing uses any more
   and adding a plain entry for placeholders picked straight on the designer. The marker is tagged `bpd_ph`, a
   digest of the list as saved.
 * Editing: the parametrise button on the editing bar saves the tier and opens its blueprint (in a script
-  inventory) in the game's own blueprint window. When it closes, if the list's digest differs from `bpd_ph`,
+  inventory) in the game's own blueprint window. Whenever one of the player's windows closes (the
+  parametrisation window is a separate window over the blueprint's), on on_player_configured_blueprint, and
+  before every save, the blueprint is checked; it is only emptied on the next open or when leaving. If the list's digest differs from `bpd_ph`,
   the blueprint is taken as the tier's new content (`designs.adopt_parameters`: the cell's entities are cleared
   and the blueprint is built back in, because ticking "Parameter" swaps things for placeholders in the entities).
   Holding such an edited blueprint and pressing the hotkey, or importing it, does the same, but only if it is
