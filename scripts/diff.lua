@@ -482,4 +482,31 @@ function M.force_match(ctx, snapshot, keep, tiles)
   return counts
 end
 
+---------------------------------------------------------------------------------------------------
+-- Drift: how many of a snapshot's entities are missing at a copy, or turned, or set to another recipe.
+-- Ghosts count as there (they are on their way). Entities that can't turn are not compared by direction.
+
+local function recipe_of(e)
+  if e.type == "entity-ghost" or not e.get_recipe then return nil end
+  local ok, recipe = pcall(e.get_recipe)
+  return ok and recipe and recipe.name or nil
+end
+
+function M.drift(ctx, snapshot)
+  local n = 0
+  for _, snap in pairs(snapshot) do
+    local e = find_at(ctx, snap.name, transform.world(ctx.t, ctx.origin, snap.position))
+    if not e then
+      n = n + 1
+    else
+      local proto = prototypes.entity[snap.name]
+      local turned = proto and proto.supports_direction
+        and (e.direction or 0) ~= transform.direction(ctx.t, snap.direction or 0)
+      local recipe = snap.recipe and e.type ~= "entity-ghost" and recipe_of(e) ~= snap.recipe
+      if turned or recipe then n = n + 1 end
+    end
+  end
+  return n
+end
+
 return M
