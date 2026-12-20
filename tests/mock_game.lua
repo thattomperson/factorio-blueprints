@@ -181,7 +181,7 @@ game.create_inventory=function(n) local inv={ valid=true } for i=1,(n or 1) do i
 rendering = { draw_rectangle=function() return {valid=true, destroy=function() end} end, draw_text=function() return {valid=true, destroy=function() end} end }
 gui_added={}
 local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, type=p.type, player_index=1, tags=p.tags, caption=p.caption, tooltip=p.tooltip, toggled=p.toggled, style={column_alignments={}}, children={}, valid=true}
-    if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
+    if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root(), left=gui_root()} }
 player.print=function(m) player.printed[#player.printed+1]=m end
@@ -360,11 +360,11 @@ local U = function() return storage.ui[1] end
 handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
 player.cursor_stack.clear()
 handlers["bpd-toggle"]({player_index=1})
-check(player.gui.screen.bpd_window ~= nil and U().selected==1 and #U().refs.list.items==1, "designs window lists design 1 and selects it")
+check(player.gui.screen.bpd_window ~= nil and U().selected==1 and #U().rows==1, "designs window lists design 1 and selects it")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="zzz"}})
-check(#U().refs.list.items==0, "search filters the list")
+check(#U().rows==0, "search filters the list")
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
-check(#U().refs.list.items==1, "clearing the search shows it again")
+check(#U().rows==1, "clearing the search shows it again")
 -- the window keeps the place the player dragged it to when it is rebuilt
 local w0 = player.gui.screen.bpd_window
 check(w0.auto_center == true and w0.location == nil, "designs window opens centred")
@@ -399,7 +399,7 @@ handlers["bpd-toggle"]({player_index=1})
 handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename", design=2}, text="Lamp block"}})
 check(DS.get(2).name=="Lamp block", "rename from the details pane")
 check(cs(2,1).localised_name[2]=="Lamp block", "renaming updates the surface's name")
-handlers.on_gui_selection_state_changed({player_index=1, element={tags={bpd="design_list"}, selected_index=1}})
+handlers.on_gui_click({player_index=1, element={tags={bpd="pick_design", design=1}}})
 check(U().selected==1, "picking a list item selects that design")
 handlers.on_gui_click({player_index=1, element={tags={bpd="copies", design=1}}})
 check(player.gui.screen.bpd_copies ~= nil and #U().copies.visible==1, "copies window shows design 1's copy")
@@ -547,6 +547,88 @@ check(player.printed[#player.printed][1]=="bpd.import-book-known", "and says it 
 hold_book("Empty", {})
 handlers.on_gui_click({player_index=1, element={tags={bpd="import"}}})
 check(player.printed[#player.printed][1]=="bpd.import-book-empty", "empty book is reported")
+
+-- ===== folders =====
+local FO = require("scripts.folders")
+local function click(tags) handlers.on_gui_click({player_index=1, element={tags=tags}}) end
+local function pick(tags, index) handlers.on_gui_selection_state_changed({player_index=1, element={tags=tags, selected_index=index}}) end
+local function row_of(kind, id) for i,r in ipairs(U().rows) do if r[kind] and r[kind].id==id then return i, r end end end
+require("scripts.gui").open_window(player)
+U().selected, U().folder = nil, nil
+click({bpd="new_folder"})
+local train = FO.get(U().folder)
+check(train and train.parent==nil and player.gui.screen.bpd_window~=nil, "New folder makes a top-level folder and selects it")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=train.id}, text="Train Stuff"}})
+check(train.name=="Train Stuff", "rename a folder")
+click({bpd="new_folder"})
+local stations = FO.get(U().folder)
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=stations.id}, text="Stations"}})
+click({bpd="new_folder"})
+local drop = FO.get(U().folder)
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="rename_folder", folder=drop.id}, text="Drop Off"}})
+check(stations.parent==train.id and drop.parent==stations.id and FO.path_text(drop.id)=="Train Stuff / Stations / Drop Off", "folders nest three levels deep")
+check(select(2, row_of("folder", drop.id)).depth==2, "the tree indents the nested folder")
+-- move a design into Drop Off with its folder drop-down
+click({bpd="pick_design", design=md.id})
+check(U().selected==md.id and U().folder==nil, "picking a design selects it")
+local idx; for i,id in ipairs(U().folder_choices) do if id==drop.id then idx=i end end
+check(U().folder_choices[1]==0 and idx, "the folder drop-down lists the top level and every folder")
+pick({bpd="design_folder", design=md.id}, idx)
+check(md.folder==drop.id and row_of("design", md.id) and select(2, row_of("design", md.id)).depth==3, "design moved into Drop Off and shown inside it")
+-- closing a folder hides what is inside
+click({bpd="pick_folder", folder=train.id})
+click({bpd="pick_folder", folder=train.id})
+check(row_of("folder", train.id) and not row_of("folder", stations.id) and not row_of("design", md.id), "clicking the selected folder again closes it")
+-- search finds the design inside closed folders, with the folders leading to it
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="mine"}})
+check(row_of("folder", train.id) and row_of("folder", drop.id) and row_of("design", md.id) and not row_of("design", pd.id), "search shows a matching design with its folders")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text="stations"}})
+check(row_of("design", md.id) ~= nil, "a matching folder shows everything inside it")
+handlers.on_gui_text_changed({player_index=1, element={tags={bpd="search"}, text=""}})
+-- a folder cannot move inside itself
+click({bpd="pick_folder", folder=train.id})
+for i,id in ipairs(U().folder_choices) do check(id~=train.id and id~=stations.id and id~=drop.id, "a folder's drop-down leaves out itself and what is inside it") end
+check(FO.move(train, drop.id)==false and train.parent==nil, "moving a folder into its own subfolder is refused")
+-- New design inside a selected folder goes there
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="new"})
+local sd = DS.get(storage.editing[1].design_id)
+check(sd.folder==stations.id, "New design with a folder selected goes into that folder")
+click({bpd="save_return"})
+-- export: books nest like the folders, and importing it again reuses the folders
+click({bpd="pick_folder", folder=train.id})
+click({bpd="get_folder_book", folder=train.id})
+local fb = player.cursor_stack
+local fi = fb.get_inventory(1)
+check(fb.label=="Train Stuff" and #fi==1 and fi[1].label=="Stations", "folder book holds a book per subfolder")
+local si = fi[1].get_inventory(1)
+check(#si==2 and si[1].label=="Drop Off" and si[1].get_inventory(1)[1].label=="Mine outpost" and si[2].label==sd.name, "nested all the way down, folders before designs")
+click({bpd="export_all"})
+local all = player.cursor_stack.get_inventory(1)
+check(player.cursor_stack.label=="Blueprint designs" and all[1].label=="Train Stuff", "export all puts folders first")
+-- importing a foreign folder book into the selected folder makes its folders there
+local nested = blueprint_stack() nested.set_stack({name="blueprint-book"}) nested.label="Pick Up"
+nested.inv.insert(bp("Loader T1", {{entity_number=1,name="inserter",position={x=0,y=0}}}))
+local nf_before = storage.next_folder_id
+hold_book("Unloading", {nested})
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="import"})
+local unl = FO.get(nf_before)
+local loader = DS.get(U().selected)
+check(unl and unl.name=="Unloading" and unl.parent==stations.id, "a book of books becomes a folder inside the selected one")
+check(loader.name=="Pick Up" and loader.folder==unl.id, "and its design book becomes a design in it")
+hold_book("Unloading", {nested})
+before = storage.next_folder_id
+click({bpd="pick_folder", folder=stations.id})
+click({bpd="import"})
+check(storage.next_folder_id==before, "importing it again reuses the folder")
+-- deleting a folder moves its contents up
+click({bpd="delete_folder", folder=stations.id})
+check(FO.get(stations.id)==nil and drop.parent==train.id and unl.parent==train.id and sd.folder==train.id, "deleting a folder moves its contents up one level")
+check(U().folder==train.id, "and selects its parent")
+-- deleting a design keeps you in its folder
+click({bpd="delete_design_confirm", design=sd.id})
+check(U().folder==train.id, "deleting a design stays in its folder")
 
 -- ===== marker kept inside the blueprint =====
 local IN = require("scripts.instances")

@@ -174,11 +174,26 @@ world gives ghosts that robots build once the team has the research.
 
 ## Blueprint books
 
-* Export: a design maps to a book of its saved tiers' blueprints (tier order, label = design name); "export all"
-  is a book of those books. The blueprints are the tiers' stored exports, so they carry markers and placed copies
+* Export: a design maps to a book of its saved tiers' blueprints (tier order, label = design name); a folder is a
+  book of its subfolders' books (by name) then its designs' books; "export all" is the top level as a folder
+  book labelled "Blueprint designs". Folders with nothing saved are left out. The blueprints are the tiers' stored exports, so they carry markers and placed copies
   are tracked as usual.
 * Import: every book (top level or nested) that holds blueprints directly becomes one design; its blueprints
   become tiers in book order (empty slots and other planners are skipped). Name = book label, else the first
   blueprint's label without a trailing " T<n>". If every blueprint in a book carries a marker of the same
   existing design, that design is selected instead of importing a duplicate.
+* A book holding only books becomes a folder named after its label (found-or-created by name in its parent, so
+  re-importing an export doesn't duplicate folders), except an unlabelled or "Blueprint designs" book at the top
+  level, which is only a wrapper. Imports from the Designs window land in the selected folder.
+
+## Folders
+
+* storage.folders[id] = { id, name, parent } (parent nil = top level); design.folder = folder id or nil. A
+  missing folder id counts as the top level. Folders are shared; which ones are open is per player
+  (storage.ui[i].open). Code: scripts/folders.lua.
+* The Designs window's tree is a scroll-pane of list_box_item buttons (toggled = selected), indented 16 px per
+  level. Clicking a selected folder opens/closes it. Search keeps matching designs and the folders above them
+  (all open); a folder whose name matches shows all of its contents.
+* Moving uses a drop-down of folder paths; a folder can't go inside itself (its subtree is left out of its
+  drop-down and folders.move refuses it). Deleting a folder moves its folders and designs up to its parent.
 * Code: scripts/books.lua (designs.import_tier builds a blueprint into a new tier cell).

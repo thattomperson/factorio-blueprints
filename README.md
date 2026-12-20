@@ -21,6 +21,11 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
   for the selected one, a tier picker, a live camera preview of that tier, its stats, and **Edit**,
   **Get blueprint** and **Placed copies**. Rename a design in place, delete it (asks first; its placed copies are
   unlinked), import the blueprint or book you are holding with the titlebar button, or start a **New design**.
+* Organise designs into **folders**, nested as deep as you like (e.g. Train Stuff / Stations / Drop Off).
+  **New folder** makes one inside the selected folder; click a folder to select it and again to open or close
+  it. Move a design or folder with the folder drop-down next to its name. Deleting a folder keeps everything in
+  it: its contents move up one level. New designs and imports go into the selected folder, and search looks
+  inside closed folders.
 
 ## Testing a design with real items
 
@@ -48,12 +53,13 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
 ## Blueprint books
 
 * **Get book** in the Designs window gives you a blueprint book of the selected design: one blueprint per saved
-  tier, in tier order, labelled with the design's name. The export button in the titlebar gives a book holding
-  one such book per design.
+  tier, in tier order, labelled with the design's name. A folder's **Get book** gives a book with a nested book
+  per folder inside it and per design in it, and the export button in the titlebar does the same for everything.
 * Hold a blueprint book and press **Ctrl+Alt+B** (or use the import button): every book that holds blueprints
   becomes one design, with its blueprints as T1, T2, ... in book order. Nested books are searched too, so a book
-  of books imports as several designs. A book exported from this save that matches existing designs selects
-  them instead of importing them again.
+  of books imports as several designs. A book that holds only books becomes a folder (an existing folder of the
+  same name is reused), so an exported folder comes back as the same folders. A book exported from this save
+  that matches existing designs selects them instead of importing them again.
 
 ## Tiers and placed copies
 
