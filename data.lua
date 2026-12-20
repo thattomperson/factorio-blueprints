@@ -106,8 +106,9 @@ local function test_item(name, icon, order)
   }
 end
 
--- Test loader: a 1x1 loader with one filter per lane. The mod keeps a hidden infinity chest behind it that
--- holds whatever its lane filters name (output = source) or deletes whatever it takes in (input = sink).
+-- Test loader: a 1x1 loader with one filter per lane. The mod keeps a hidden chest behind it that the script
+-- keeps stocked with whatever its lane filters name (output = source) or empties of whatever it takes in
+-- (input = sink), counting what goes through for the test rates.
 local fastest = 0
 for _, belt in pairs(data.raw["transport-belt"]) do
   if belt.speed and belt.speed > fastest then fastest = belt.speed end
@@ -126,8 +127,11 @@ loader.speed = fastest > 0 and fastest or loader.speed
 loader.fast_replaceable_group = nil
 loader.next_upgrade = nil
 
-local loader_chest = table.deepcopy(data.raw["infinity-container"]["infinity-chest"])
+-- A plain chest, not an infinity chest: an infinity chest refills itself inside the engine, so nothing could
+-- count what the loader took. Big enough for a few metering intervals at the fastest belt speed.
+local loader_chest = table.deepcopy(data.raw["container"]["iron-chest"])
 loader_chest.name = "bpd-test-loader-chest"
+loader_chest.inventory_size = 400
 loader_chest.flags = { "placeable-neutral", "player-creation", "not-blueprintable", "not-deconstructable",
   "not-on-map", "not-upgradable" }
 loader_chest.allow_copy_paste = false
@@ -135,7 +139,8 @@ loader_chest.hidden = true
 loader_chest.minable = nil
 loader_chest.placeable_by = nil
 loader_chest.selectable_in_game = false
-loader_chest.gui_mode = "none"
+loader_chest.circuit_connector = nil
+loader_chest.circuit_wire_max_distance = 0
 loader_chest.fast_replaceable_group = nil
 loader_chest.next_upgrade = nil
 

@@ -384,6 +384,7 @@ function M.save(design, tier, force)
   local cell = design.tiers[tier]
   local surface = surf.prepare_cell(cell, design, force)
   M.settle(design, tier)
+  testing.release_pipes(surface)   -- a running test holds the test pipes' filters; blueprints need them
   local stack = M.scratch_blueprint()
   stack.create_blueprint({
     surface = surface,
@@ -396,6 +397,7 @@ function M.save(design, tier, force)
     include_trains = false,
     include_fuel = true,
   })
+  if cell.running then testing.hold_pipes(surface) end
   if not stack.is_blueprint_setup() then
     return nil
   end

@@ -3,6 +3,8 @@
 --   * Copies window (screen): placed copies of one design, tabbed by tier, with filters, selection and bulk actions
 --   * Editing bar (top): while on the designer: tier switcher, New tier, test run + test fixtures, Delete tier,
 --     Save, Save & return
+--   * Test rates (left): while a tier has been test-run, what its test loaders and pipes fed in and took out and
+--     what its machines made and used, per second
 --   * Confirmation dialogs (screen): delete tier, delete design
 --
 -- Per-player GUI state lives in storage.ui[player_index]:
@@ -17,12 +19,14 @@ local instances = require("scripts.instances")
 local surf = require("scripts.surface")
 local testing = require("scripts.testing")
 local forces = require("scripts.forces")
+local rates = require("scripts.rates")
 
 local M = {}
 
 local WINDOW = "bpd_window"
 local COPIES = "bpd_copies"
 local BAR = "bpd_editing_bar"
+local RATES = "bpd_rates"
 local CONFIRM = "bpd_confirm_delete_tier"
 local CONFIRM_DESIGN = "bpd_confirm_delete_design"
 
@@ -561,7 +565,10 @@ end
 function M.refresh_bar(player)
   destroy(player.gui.top[BAR])
   local ed = storage.editing[player.index]
-  if not ed then return end
+  if not ed then
+    destroy(player.gui.left[RATES])
+    return
+  end
   local design = designs.get(ed.design_id)
   if not design then return end
   local max = designs.max_tier(design)
@@ -617,6 +624,85 @@ function M.refresh_bar(player)
   end
   row.add({ type = "button", caption = { "bpd.save" }, tooltip = { "bpd.save-tooltip" }, tags = { bpd = "save" } })
   row.add({ type = "button", caption = { "bpd.save-return" }, style = "confirm_button", tags = { bpd = "save_return" } })
+  M.refresh_rates(player)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Test rates
+
+local function rate_text(v)
+  if v <= 0.005 then return "-" end
+  if v >= 100 then return string.format("%.0f", v) end
+  if v >= 10 then return string.format("%.1f", v) end
+  return string.format("%.2f", v)
+end
+
+local function rate_icon(row)
+  if row.kind == "fluid" then return "[fluid=" .. row.name .. "]" end
+  if row.quality and row.quality ~= "normal" then return "[item=" .. row.name .. ",quality=" .. row.quality .. "]" end
+  return "[item=" .. row.name .. "]"
+end
+
+local function rate_name(row)
+  local list = row.kind == "fluid" and prototypes.fluid or prototypes.item
+  local proto = list and list[row.name]
+  return proto and proto.localised_name or row.name
+end
+
+-- One section of the rates panel: a heading, then a row per item/fluid with two per-second columns.
+local function rate_section(parent, heading, left, right, rows, a, b, empty)
+  parent.add({ type = "label", caption = heading, style = "caption_label" })
+  if #rows == 0 then
+    local l = parent.add({ type = "label", caption = empty })
+    l.style.font_color = { 0.6, 0.6, 0.6 }
+    return
+  end
+  local tbl = parent.add({ type = "table", column_count = 3 })
+  tbl.style.horizontal_spacing = 16
+  tbl.style.column_alignments[2] = "right"
+  tbl.style.column_alignments[3] = "right"
+  tbl.add({ type = "empty-widget" })
+  tbl.add({ type = "label", caption = left, style = "bold_label" })
+  tbl.add({ type = "label", caption = right, style = "bold_label" })
+  for _, row in ipairs(rows) do
+    tbl.add({ type = "label", caption = rate_icon(row), tooltip = rate_name(row) })
+    tbl.add({ type = "label", caption = rate_text(row[a]) })
+    tbl.add({ type = "label", caption = rate_text(row[b]) })
+  end
+end
+
+-- The rates panel of the tier the player is editing, if it has been test-run since it was last cleared.
+function M.refresh_rates(player)
+  destroy(player.gui.left[RATES])
+  local ed = storage.editing[player.index]
+  local design = ed and designs.get(ed.design_id)
+  local cell = design and design.tiers[ed.tier]
+  local surface = cell and surf.surface_of(cell)
+  local m = rates.get(surface)
+  if not m then return end
+
+  local frame = player.gui.left.add({ type = "frame", name = RATES, direction = "vertical", caption = { "bpd.rates-title" } })
+  local fixtures, secs = rates.fixture_rows(m)
+  local status = frame.add({ type = "label", caption = { m.stop and "bpd.rates-stopped" or "bpd.rates-running",
+    string.format("%d", math.floor(secs + 0.5)) }, tooltip = { "bpd.rates-tooltip" } })
+  status.style.single_line = false
+  status.style.maximal_width = 260
+  local inner = frame.add({ type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical" })
+  inner.style.vertical_spacing = 6
+  rate_section(inner, { "bpd.rates-fixtures" }, { "bpd.rates-in" }, { "bpd.rates-out" }, fixtures, "input", "output",
+    { "bpd.rates-no-fixtures" })
+  local machines = m.machines
+  if not m.stop then machines = rates.machine_rows(player.force, surface, m) end
+  rate_section(inner, { "bpd.rates-machines" }, { "bpd.rates-made" }, { "bpd.rates-used" }, machines or {}, "made", "used",
+    { "bpd.rates-no-machines" })
+end
+
+-- Once a second during test runs: refresh the panel of everyone editing.
+rates.on_update = function()
+  for index in pairs(storage.editing) do
+    local player = game.get_player(index)
+    if player and player.valid then M.refresh_rates(player) end
+  end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -843,6 +929,7 @@ function M.on_click(event)
     editor.toggle_test(player)
   elseif action == "test_clear" then
     editor.clear_test_items(player)
+    M.refresh_rates(player)
   elseif action == "test_tool" then
     if editor.is_editing(player) then testing.give_tool(player, tags.tool) end
   elseif action == "delete_tier" then

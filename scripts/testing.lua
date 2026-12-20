@@ -3,10 +3,12 @@
 -- Fixtures are the mod's own prototypes, placed from the editing bar, so they are never confused with the
 -- loaders and chests that are part of a design:
 --   bpd-test-loader        1x1 loader with one filter per lane. The mod keeps a hidden bpd-test-loader-chest
---                          (an infinity chest) on its container side: an output loader is a source of whatever
---                          its lane filters name, an input loader is a sink that deletes what it takes in.
+--                          (a plain chest the script stocks or empties, so it can count what goes through) on its
+--                          container side: an output loader is a source of whatever its lane filters name, an
+--                          input loader is a sink that deletes what it takes in.
 --   bpd-test-chest         infinity chest the player configures, for designs fed or emptied by inserters.
---   bpd-test-pipe          infinity pipe the player configures, a source or sink of one fluid.
+--   bpd-test-pipe          infinity pipe the player configures, a source or sink of one fluid. During a test
+--                          run the script takes over its filling and emptying, so it can count the fluid.
 --   bpd-test-power         electric energy interface.
 -- Saved blueprints never contain them (see strip): each test loader, test chest or test pipe becomes a display
 -- panel that says what it fed in (per lane) or took out, tagged so that pasting it back on the designer restores the
@@ -247,35 +249,74 @@ local function container_spots(loader)
   return front, back
 end
 
-local function filter_key(list)
-  local parts = {}
-  for _, f in ipairs(list) do
-    parts[#parts + 1] = name_of(f.name) .. "/" .. (name_of(f.quality) or "normal") .. "/" .. (f.count or 0) .. "/" .. (f.mode or "at-least")
-  end
-  return table.concat(parts, ";")
-end
-
--- The infinity filters a test loader's chest should hold: one stack of each item its lanes name.
-local function wanted_filters(loader)
+-- The items a test loader's lanes name, once each: { {name, quality}, ... }.
+local function lane_items(loader)
   local list, seen = {}, {}
   for i = 1, loader.filter_slot_count do
     local f = loader.get_filter(i)
     local name = type(f) == "table" and name_of(f.name) or f
-    if type(name) == "string" then
+    if type(name) == "string" and prototypes.item[name] then
       local quality = type(f) == "table" and name_of(f.quality) or "normal"
       local key = name .. "/" .. quality
-      local proto = prototypes.item[name]
-      if proto and not seen[key] then
+      if not seen[key] then
         seen[key] = true
-        list[#list + 1] = { name = name, quality = quality, count = proto.stack_size, mode = "at-least", index = #list + 1 }
+        list[#list + 1] = { name = name, quality = quality, key = key }
       end
     end
   end
   return list
 end
 
--- Make sure a test loader has its chest, on the side it actually takes from or puts into, holding what its
--- lane filters name. Returns the chest, or nil if there was no room for it.
+-- How many of an item a source loader's box is topped up to: a stack, or enough for three metering intervals
+-- at the loader's top speed (both lanes, fully stacked belts), whichever is more.
+local function box_target(loader, name)
+  local speed = loader.prototype and loader.prototype.belt_speed or 0.125
+  local per_tick = speed * 8 * 4
+  return math.max(prototypes.item[name].stack_size, math.ceil(per_tick * M.LOADER_INTERVAL * 3))
+end
+
+M.LOADER_INTERVAL = 10   -- ticks between services of the loaders' boxes during a test run
+
+-- Service a test loader's box: a source (output) loader's box is topped up with what the lanes name and
+-- cleared of anything else; a sink (input) loader's box is emptied. `count(key, name, quality, amount)` is
+-- told how many of each item went out of a source box since its last top-up (positive) or came into a sink box
+-- (negative). storage.loader_boxes[box unit number] remembers each item's level after the last top-up.
+function M.service_box(loader, box, count)
+  storage.loader_boxes = storage.loader_boxes or {}
+  local inv = box.get_inventory(defines.inventory.chest)
+  if not inv then return end
+  local levels = storage.loader_boxes[box.unit_number] or {}
+  if loader.loader_type == "output" then
+    local want, new_levels = {}, {}
+    for _, item in ipairs(lane_items(loader)) do
+      want[item.key] = true
+      local id = { name = item.name, quality = item.quality }
+      local have = inv.get_item_count(id)
+      local last = levels[item.key]
+      if count and last and last > have then count(item.key, item.name, item.quality, last - have) end
+      local target = box_target(loader, item.name)
+      if have < target then have = have + inv.insert({ name = item.name, quality = item.quality, count = target - have }) end
+      new_levels[item.key] = have
+    end
+    for _, c in pairs(inv.get_contents()) do
+      local key = c.name .. "/" .. (c.quality or "normal")
+      if not want[key] then inv.remove({ name = c.name, quality = c.quality, count = c.count }) end
+    end
+    storage.loader_boxes[box.unit_number] = new_levels
+  else
+    if count then
+      for _, c in pairs(inv.get_contents()) do
+        local quality = c.quality or "normal"
+        count(c.name .. "/" .. quality, c.name, quality, -c.count)
+      end
+    end
+    if not inv.is_empty() then inv.clear() end
+    storage.loader_boxes[box.unit_number] = nil
+  end
+end
+
+-- Make sure a test loader has its box, on the side it actually takes from or puts into, stocked with what its
+-- lane filters name (or empty, for a sink). Returns the box, or nil if there was no room for it.
 function M.sync_loader(loader)
   if not (loader and loader.valid) then return nil end
   local surface, force = loader.surface, loader.force
@@ -299,12 +340,8 @@ function M.sync_loader(loader)
     end
     if not chest then return nil end
   end
-
-  local want = wanted_filters(loader)
-  if filter_key(chest.infinity_container_filters or {}) ~= filter_key(want) then
-    chest.infinity_container_filters = want
-  end
-  if not chest.remove_unfiltered_items then chest.remove_unfiltered_items = true end
+  -- While a test runs the meter services the box (and counts); outside one, keep it stocked here.
+  if not M.is_running(surface) then M.service_box(loader, chest, nil) end
   return chest
 end
 
@@ -316,7 +353,10 @@ function M.sweep(surface)
     if chest then claimed[chest.unit_number] = true end
   end
   for _, chest in pairs(surface.find_entities_filtered({ name = M.LOADER_CHEST })) do
-    if chest.valid and not claimed[chest.unit_number] then chest.destroy() end
+    if chest.valid and not claimed[chest.unit_number] then
+      if storage.loader_boxes then storage.loader_boxes[chest.unit_number] = nil end
+      chest.destroy()
+    end
   end
 end
 
@@ -397,6 +437,74 @@ function M.set_running(design, tier, on)
   if not cell then return end
   cell.running = on and true or nil
   M.apply(design, tier)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Test pipes during a test run
+--
+-- An infinity pipe refills itself inside the engine, so nothing could count what it hands out. While a test
+-- runs, the script takes each test pipe's filter off (keeping it in storage.held_pipes[unit number] =
+-- { entity, filter, surface_index }) and does the pipe's job itself every tick: a source fills the pipe's fluid
+-- segment up, a sink empties it, and what was added or removed is counted. The filter goes back on when the
+-- run stops and before every save, so blueprints and the pipe's own window keep the player's setting.
+
+local function plain_filter(f)
+  if not f then return nil end
+  local name = name_of(f.name)
+  if not name then return nil end
+  return { name = name, percentage = f.percentage, temperature = f.temperature, mode = f.mode }
+end
+
+-- Take over a test pipe (or pick up a filter the player set on one that is already held).
+function M.hold_pipe(pipe)
+  storage.held_pipes = storage.held_pipes or {}
+  local f = plain_filter(pipe.get_infinity_pipe_filter())
+  if not f then return storage.held_pipes[pipe.unit_number] end
+  local held = { entity = pipe, filter = f, surface_index = pipe.surface.index }
+  storage.held_pipes[pipe.unit_number] = held
+  pipe.set_infinity_pipe_filter(nil)
+  return held
+end
+
+-- Take over every test pipe on a surface.
+function M.hold_pipes(surface)
+  for _, pipe in pairs(surface.find_entities_filtered({ name = M.PIPE })) do
+    pcall(M.hold_pipe, pipe)
+  end
+end
+
+-- Put the filters back on every held test pipe of a surface (all surfaces if nil).
+function M.release_pipes(surface)
+  if not storage.held_pipes then return end
+  for id, held in pairs(storage.held_pipes) do
+    if not surface or held.surface_index == surface.index then
+      local pipe = held.entity
+      if pipe and pipe.valid and not pipe.get_infinity_pipe_filter() then
+        pipe.set_infinity_pipe_filter(held.filter)
+      end
+      storage.held_pipes[id] = nil
+    end
+  end
+end
+
+local BIG = 1000000   -- more than any fluid segment holds: adding this much fills it up
+
+-- One tick of a held test pipe's job. `count(name, amount)` gets fluid fed in (positive) or taken out (negative).
+function M.service_pipe(held, count)
+  local pipe, f = held.entity, held.filter
+  local segment = pipe.has_fluid_segment(1)
+  if pipe_is_sink(f) then
+    local removed = segment and pipe.clear_fluid_segment_fluid(1) or pipe.clear_fluid(1)
+    if removed and removed.amount and removed.amount > 0 then count(name_of(removed.name), -removed.amount) end
+  else
+    local proto = prototypes.fluid[f.name]
+    if not proto then return end
+    local fluid = { name = f.name, amount = BIG, temperature = f.temperature or proto.default_temperature }
+    local added = segment and pipe.add_fluid_segment_fluid(1, fluid) or pipe.add_fluid(1, fluid)
+    -- The first top-up only refills what was there before; count from the next one.
+    if held.primed and added and added > 0 then count(f.name, added) end
+    held.primed = true
+  end
 end
 
 -- Empty belts, machines and inserter hands in a cell (modules stay), and pick up items lying on the ground.

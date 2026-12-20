@@ -10,6 +10,7 @@ local forces = require("scripts.forces")
 local designs = require("scripts.designs")
 local instances = require("scripts.instances")
 local testing = require("scripts.testing")
+local rates = require("scripts.rates")
 
 local M = {}
 
@@ -70,6 +71,7 @@ local function release(design_id, tier)
   local design = designs.get(design_id)
   if design and design.tiers[tier] and design.tiers[tier].running then
     testing.set_running(design, tier, false)
+    rates.on_running(design, tier, false)
   end
 end
 
@@ -183,6 +185,7 @@ function M.toggle_test(player)
   if not cell then return end
   designs.settle(design, ed.tier)
   testing.set_running(design, ed.tier, not cell.running)
+  rates.on_running(design, ed.tier, cell.running == true)
   sync(design.id)
 end
 
@@ -192,6 +195,7 @@ function M.clear_test_items(player)
   local design = ed and designs.get(ed.design_id)
   if not (design and design.tiers[ed.tier]) then return end
   testing.clear_items(design, ed.tier)
+  rates.reset(design, ed.tier)   -- the rates start again from the cleared state
 end
 
 -- Save without leaving.

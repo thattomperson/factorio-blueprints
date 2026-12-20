@@ -39,6 +39,11 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
   blueprint knows what to feed it. Test power is left out. Loaders, chests and pipes that are part of your design are
   ordinary entities and are always kept.
 * Paste or import one of those blueprints on the designer again and the panels turn back into the test tools.
+* A **Test rates** panel on the left shows, per second over the last minute of the run, what the test loaders and
+  test pipes fed in and took out, and what the design's machines made and used up (from the game's production
+  statistics for that tier's surface). Pressing play or the reset button starts the count again, so let the design
+  fill up, press reset, and read off its real throughput. Test chests are not counted (their items show up under
+  Machines when a machine uses them).
 
 ## Blueprint books
 
