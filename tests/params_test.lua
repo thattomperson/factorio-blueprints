@@ -1,0 +1,53 @@
+-- Unit tests for scripts/params.lua. run.py provides `helpers` (zlib + base64 + JSON, done in Python).
+package.path = arg[1].."/?.lua;"..package.path
+serpent = { line = function(t) local function s(v) if type(v)=="table" then local k={} for a in pairs(v) do k[#k+1]=tostring(a) end table.sort(k) local o={} for _,a in ipairs(k) do o[#o+1]=a.."="..s(v[a]) end return "{"..table.concat(o,",").."}" end return tostring(v) end return s(t) end }
+local params = require("scripts.params")
+local function check(c,m) if not c then error("FAIL: "..m) end print("ok  "..m) end
+
+-- A fake blueprint item stack holding an export string.
+local function stack_of(json)
+  local st = { object_name = "LuaItemStack" }
+  st.data = "0" .. helpers.encode_string(json)
+  st.export_stack = function() return st.data end
+  st.import_stack = function(s) if not helpers.decode_string(s:sub(2)) then return -1 end st.data = s return 0 end
+  return st
+end
+
+local json = '{"blueprint":{"icons":[{"signal":{"name":"parameter-0"},"index":1}],"entities":[' ..
+  '{"entity_number":1,"name":"assembling-machine-1","position":{"x":0.5,"y":0.5},"recipe":"parameter-0"},' ..
+  '{"entity_number":2,"name":"inserter","position":{"x":2.5,"y":0.5},"filters":[{"index":1,"name":"parameter-2"}],"stack_size_override":60}' ..
+  '],"item":"blueprint","version":562949958402048}}'
+local st = stack_of(json)
+
+check(#params.read(st) == 0, "a blueprint without a list reads as an empty list")
+local used = params.used(params.decode(st.export_stack()))
+check(used["parameter-0"] and used["parameter-2"] and not used["parameter-1"], "placeholders in use are found")
+
+local kept = { { type = "id", id = "parameter-0", name = "Product" }, { type = "id", id = "parameter-1", name = "Gone" },
+  { type = "number", number = "60", name = "Hand size" } }
+local list = params.complete(kept, used)
+check(#list == 3 and list[1].name == "Product" and list[2].type == "number" and list[3].id == "parameter-2",
+  "complete keeps named entries, drops unused placeholders, adds missing ones")
+
+check(params.write(st, list), "the list is written into the blueprint")
+local back = params.read(st)
+check(#back == 3 and back[1].name == "Product" and back[3].id == "parameter-2", "and reads back the same")
+check(params.decode(st.export_stack()):find('"entities"', 1, true), "the rest of the blueprint is untouched")
+check(params.digest(back) == params.digest(list) and params.digest(back) ~= params.digest({}), "digests tell lists apart")
+
+local bad = stack_of("not json")
+check(params.write(bad, list) == false and bad.export_stack() == "0" .. helpers.encode_string("not json"), "an unexpected blueprint is left alone")
+check(params.read("EXPORT:{}") == nil, "an unreadable export reads as nil")
+
+-- Placed copies
+local snap = { name = "inserter", position = { x = 2, y = 0 }, filters = { { index = 1, name = "parameter-2" } }, stack_size_override = 60 }
+local real = { name = "inserter", position = { x = 9, y = 9 }, filters = { { index = 1, name = "iron-plate" } }, stack_size_override = 3 }
+local found = params.learn(snap, real, list, { ids = {}, numbers = {} })
+check(found.ids["parameter-2"] == "iron-plate" and found.numbers[60] == 3, "a copy's values are learnt from what was built")
+check(params.uses_placeholder(snap) and not params.uses_placeholder(real), "placeholder use is detected")
+local e = params.resolve(snap, found)
+check(e.filters[1].name == "iron-plate" and e.stack_size_override == 3 and e.position.x == 2 and snap.filters[1].name == "parameter-2",
+  "resolving puts the copy's values into a copy of the snapshot entity")
+local none, missing = params.resolve({ name = "assembling-machine-1", recipe = "parameter-0", position = { x = 0, y = 0 } }, found)
+check(none == nil and missing == "parameter-0", "an unknown value is reported instead of building a placeholder")
+print("params passed")

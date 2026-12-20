@@ -6,6 +6,8 @@
 --   origin = { x, y },  -- design origin's offset from the marker, in design space (absent = zero)
 --   label (LuaRenderObject, alt-mode only)
 --   trail = { { tier, version } ... }  -- earlier states whose construction work may be unfinished
+--   params = { ids = { ["parameter-0"] = "iron-plate" ... }, numbers = { [60] = 120 ... } }
+--            -- the values picked for the design's blueprint parameters when this copy was placed (params.lua)
 --   nested = true      -- a copy placed inside another design, on that design's designer surface
 -- }
 --
@@ -21,6 +23,7 @@ local designs = require("scripts.designs")
 local testing = require("scripts.testing")
 local transform = require("scripts.transform")
 local diff = require("scripts.diff")
+local params = require("scripts.params")
 
 local M = {}
 
@@ -29,6 +32,7 @@ local MARKER = designs.MARKER
 function M.init()
   storage.instances = storage.instances or {}
   storage.pre_build = storage.pre_build or {}
+  storage.param_scans = storage.param_scans or {}
 end
 
 local function label_text(inst)
@@ -186,6 +190,14 @@ local function register(ghost, tags, design, tier, player_index)
   storage.instances[inst.id] = inst
   script.register_on_object_destroyed(marker)
   refresh_label(inst)
+  -- The rest of the placement is built in the same tick, after the marker: read its parameter values then.
+  local snap = design.tiers[tier].snapshots and design.tiers[tier].snapshots[inst.version]
+  for _, e in pairs(snap or {}) do
+    if params.uses_placeholder(e) then
+      storage.param_scans[inst.id] = game.tick + 1
+      break
+    end
+  end
   return inst
 end
 
@@ -267,6 +279,77 @@ function M.on_object_destroyed(event)
   end
 end
 
+local function context(inst, player)
+  local surface = game.surfaces[inst.surface_index]
+  if not (surface and inst.marker and inst.marker.valid) then return nil end
+  return {
+    surface = surface,
+    force = inst.force,
+    origin = M.origin(inst),
+    t = inst.t,
+    player = player,
+    scratch = storage.scratch[1],
+    -- A copy nested on the designer keeps its placeholders: they are the outer design's too.
+    resolve = not inst.nested and function(e) return params.resolve(e, inst.params) end or nil,
+  }
+end
+
+-- Work out the parameter values a copy was placed with: capture its area into a blueprint and compare each
+-- entity with the snapshot it was placed from.
+local function scan_params(inst)
+  if inst.nested then return end
+  local design = designs.get(inst.design)
+  local cell = design and design.tiers[inst.tier]
+  local snap = cell and cell.snapshots and cell.snapshots[inst.version]
+  local ctx = snap and context(inst)
+  if not ctx then return end
+  local area = diff.footprint(ctx, snap)
+  if not area then return end
+  local m = inst.marker.position   -- the capture needs the marker too
+  area.left_top = { x = math.min(area.left_top.x, m.x - 0.5), y = math.min(area.left_top.y, m.y - 0.5) }
+  area.right_bottom = { x = math.max(area.right_bottom.x, m.x + 0.5), y = math.max(area.right_bottom.y, m.y + 0.5) }
+  local stack = ctx.scratch
+  stack.clear()
+  stack.set_stack({ name = "blueprint", count = 1 })
+  stack.create_blueprint({ surface = ctx.surface, force = ctx.force, area = area, include_modules = true,
+    include_station_names = true, include_trains = false, include_fuel = true })
+  local captured = stack.is_blueprint_setup() and stack.get_blueprint_entities() or {}
+  stack.clear()
+  -- Blueprint positions are relative to the blueprint; the copy's marker ties them to the world.
+  local anchor
+  for _, e in pairs(captured) do
+    if e.name == MARKER and math.abs(e.position.x % 1 - inst.marker.position.x % 1) < 0.01 then
+      anchor = anchor or e
+      if e.tags and e.tags.bpd_design == inst.design then anchor = e break end
+    end
+  end
+  if not anchor then return end
+  local dx, dy = inst.marker.position.x - anchor.position.x, inst.marker.position.y - anchor.position.y
+  local at = {}
+  for _, e in pairs(captured) do
+    at[e.name .. "@" .. string.format("%.1f,%.1f", e.position.x + dx, e.position.y + dy)] = e
+  end
+  local found = inst.params or { ids = {}, numbers = {} }
+  local list = cell.parameter_sets and cell.parameter_sets[inst.version] or cell.parameters
+  for _, s in pairs(snap) do
+    local w = transform.world(inst.t, ctx.origin, s.position)
+    local real = at[s.name .. "@" .. string.format("%.1f,%.1f", w.x, w.y)]
+    if real then params.learn(s, real, list, found) end
+  end
+  inst.params = found
+end
+
+function M.on_tick(event)
+  if not next(storage.param_scans) then return end
+  for id, tick in pairs(storage.param_scans) do
+    if event.tick >= tick then
+      storage.param_scans[id] = nil
+      local inst = storage.instances[id]
+      if inst then scan_params(inst) end
+    end
+  end
+end
+
 -- When a player copies/blueprints a placed copy (or a designer cell), tag the marker so the new
 -- blueprint is recognised too.
 function M.on_player_setup_blueprint(event)
@@ -294,6 +377,7 @@ function M.on_player_setup_blueprint(event)
 
   local cell = surf.cell_of(surface)
   local design = cell and designs.get(cell.design_id)
+  local designer_cell
   if design and design.tiers[cell.tier] == cell then
     -- With the cell's own marker, this is a blueprint of the design, and the nested copies in it are part of
     -- it; without, the nested copies in it are copies of their own designs.
@@ -307,11 +391,22 @@ function M.on_player_setup_blueprint(event)
     if index then
       local origin = designs.contain_marker(bp, entities, index)
       bp.set_blueprint_entity_tags(index, designs.marker_tags(design, cell.tier, cell.version, origin))
+      designer_cell = { design = design, cell = cell, index = index, origin = origin }
     end
   end
   -- A blueprint made by hand on the designer gets the same display panels as a saved one. Pasted back on the
   -- designer, the panels turn into the test fixtures again.
   testing.strip_blueprint(bp)
+  -- ...and the tier's parametrisation, when the player blueprinted the whole marker along with it.
+  local d = designer_cell
+  if d and d.cell.parameters and bp.object_name == "LuaItemStack" then
+    local text = params.decode(bp.export_stack())
+    local list = text and params.complete(d.cell.parameters, params.used(text))
+    if list and #list > 0 and params.write(bp, list) then
+      local ph = params.digest(params.read(bp) or list)
+      bp.set_blueprint_entity_tags(d.index, designs.marker_tags(d.design, d.cell.tier, d.cell.version, d.origin, ph))
+    end
+  end
 end
 
 -- Stop tracking a copy. Its buildings stay; its marker is removed so nothing points at the old tier.
@@ -361,19 +456,6 @@ function M.origin(inst)
   return transform.world(inst.t, inst.marker.position, inst.origin or { x = 0, y = 0 })
 end
 
-local function context(inst, player)
-  local surface = game.surfaces[inst.surface_index]
-  if not (surface and inst.marker and inst.marker.valid) then return nil end
-  return {
-    surface = surface,
-    force = inst.force,
-    origin = M.origin(inst),
-    t = inst.t,
-    player = player,
-    scratch = storage.scratch[1],
-  }
-end
-
 -- Move a copy to (target_tier, latest version). mode = "safe" | "exact". Returns counts or nil, reason.
 function M.apply(inst, player, target_tier, mode)
   local design = designs.get(inst.design)
@@ -405,6 +487,7 @@ function M.apply(inst, player, target_tier, mode)
   if pending.count == 0 then prior, prior_tiles = {}, {} end
 
   local counts
+  inst.params = inst.params or { ids = {}, numbers = {} }
   if mode == "exact" then
     counts = diff.force_match(ctx, to_cell.snapshot, { [MARKER] = true }, to_cell.tiles)
   else
@@ -415,6 +498,7 @@ function M.apply(inst, player, target_tier, mode)
     diff.apply_tiles(ctx, diff.plan_tiles(real_tiles, to_cell.tiles), counts)
   end
   counts.cancelled = pending.count
+  counts.unresolved = ctx.unresolved
 
   -- Remember the states this copy passed through while their work may still be unfinished.
   local trail = {}

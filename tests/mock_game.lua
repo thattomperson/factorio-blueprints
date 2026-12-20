@@ -4,7 +4,7 @@ serpent = { line = function(t) local function s(v) if type(v)=="table" then loca
 table.deepcopy = nil -- not available in the real runtime stage
 prototypes = { tile = { concrete={items_to_place_this={{name="concrete"}}}, ["refined-concrete"]={items_to_place_this={{name="refined-concrete"}}}, ["stone-path"]={items_to_place_this={{name="stone-brick"}}}, ["lab-dark-1"]={}, ["lab-dark-2"]={}, grass={} }, entity = setmetatable({}, {__index=function(_,n) return {tile_width=2,tile_height=2,fast_replaceable_group=(n:find('furnace') and 'furnace' or nil)} end}) }
 local orders = {upgrade={}, decon={}, built={}, tile_decon={}}
-defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1, chest=2}, flow_precision_index={five_seconds=0, one_minute=1}, direction={north=0, east=4, south=8, west=12} }
+defines = { events = setmetatable({}, {__index=function(_,k) return k end}), controllers = {character=1, remote=2, god=3}, build_mode={forced=1, superforced=2}, inventory={item_main=1, chest=2}, flow_precision_index={five_seconds=0, one_minute=1}, direction={north=0, east=4, south=8, west=12}, gui_type={item=1, custom=2, entity=3} }
 prototypes.item = { ["iron-plate"]={stack_size=100}, ["copper-plate"]={stack_size=100}, coal={stack_size=50} }
 prototypes.fluid = { water={default_temperature=15}, steam={default_temperature=15}, ["crude-oil"]={default_temperature=25} }
 script = { on_nth_tick=function(n,f) handlers.nth_tick=f end, register_on_object_destroyed=function() end, on_init=function(f) handlers.init=f end, on_configuration_changed=function(f) handlers.config=f end,
