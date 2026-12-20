@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.17](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.16...v0.2.17) (2026-12-20)
+
+### Features
+
+* make the parametrisation window match the game's and list every thing and number ([a3417e5](https://github.com/thattomperson/factorio-blueprints/commit/a3417e59ed76c6a8d21a3b0c681246ef3d50f9f3))
+
+### Bug Fixes
+
+* list parameter rows in the game's order, with train stop names and without each/everything ([9ea57a4](https://github.com/thattomperson/factorio-blueprints/commit/9ea57a44e4e6d8d155f97267a91010b94f3d84c8))
+* stop the test rates panel crashing when a test starts ([b7ea4a3](https://github.com/thattomperson/factorio-blueprints/commit/b7ea4a3a53f5aefe3b1afbc9734454e9a418e44f))
+
 ## [0.2.16](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.15...v0.2.16) (2026-12-20)
 
 ### Bug Fixes

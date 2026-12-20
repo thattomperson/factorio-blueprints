@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.17
+Date: 2026-12-20
+  Features:
+    - Make the parametrisation window match the game's and list every thing and number.
+  Bugfixes:
+    - Stop the test rates panel crashing when a test starts.
+    - List parameter rows in the game's order, with train stop names and without each/everything.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.16
 Date: 2026-12-20
   Bugfixes:
