@@ -182,6 +182,9 @@ rendering = { draw_rectangle=function() return {valid=true, destroy=function() e
 gui_added={}
 helpers = { is_valid_sprite_path = function() return true end }
 local gui_root=function() local root={children={}} root.add=function(p) local el={name=p.name, type=p.type, player_index=1, tags=p.tags, caption=p.caption, tooltip=p.tooltip, toggled=p.toggled, style={column_alignments={}}, children={}, valid=true}
+    -- like the game: spacing exists only on flows and tables
+    setmetatable(el.style, {__newindex=function(t,k,v) if (k=="vertical_spacing" or k=="horizontal_spacing") and p.type~="flow" and p.type~="table" then
+      error("Expected Table or Flow or VerticalFlow or TabbedPane style type but was "..tostring(p.type)) end rawset(t,k,v) end})
     if root.children then root.children[#root.children+1]=el end gui_added[#gui_added+1]=el el.add=root.add el.scroll_to_element=function() end el.add_tab=function() end el.clear=function() end el.destroy=function() el.valid=false if p.name then root[p.name]=nil end end if p.name then root[p.name]=el end return el end return root end
 local player = { index=1, valid=true, name="Thomas", force=game.forces.player, crafting_queue={}, controller_type=1, surface=nauvis, position={x=0,y=0}, cursor_stack=blueprint_stack(), printed={},
   gui={screen=gui_root(), top=gui_root(), left=gui_root()} }
