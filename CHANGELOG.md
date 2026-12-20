@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.13](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.12...v0.2.13) (2026-12-20)
+
+### Features
+
+* keep and edit blueprint parametrisation in designs ([665c7bb](https://github.com/thattomperson/factorio-blueprints/commit/665c7bb1ed56ab2c196a7635728d5cbf0f1d45dd))
+* nest designs inside other designs with version and drift tracking ([6e2e42a](https://github.com/thattomperson/factorio-blueprints/commit/6e2e42a6e15618938f5e5c522e27572bafa78f65))
+
 ## [0.2.12](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.11...v0.2.12) (2026-12-20)
 
 ### Features

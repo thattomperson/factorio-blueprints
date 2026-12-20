@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.13
+Date: 2026-12-20
+  Features:
+    - Keep and edit blueprint parametrisation in designs.
+    - Nest designs inside other designs with version and drift tracking.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.12
 Date: 2026-12-20
   Features:
