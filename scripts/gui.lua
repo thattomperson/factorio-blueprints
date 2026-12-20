@@ -297,6 +297,96 @@ local function stat(parent, caption, value)
   box.add({ type = "label", caption = value, style = "bold_label" })
 end
 
+local function action_button(parent, sprite, tooltip, tags, enabled, style)
+  local b = parent.add({ type = "sprite-button", style = style or "tool_button", sprite = sprite, tooltip = tooltip, tags = tags })
+  b.enabled = enabled
+  return b
+end
+
+-- A copy's status: outdated (behind its tier's latest version), edited (drifted from its version, only
+-- checked when `check_drift`), or up to date. Returns sprite, caption.
+local function copy_status(inst, check_drift)
+  local design = designs.get(inst.design)
+  local cell = design and design.tiers[inst.tier]
+  if instances.is_outdated(inst) then return "utility/status_yellow", { "bpd.outdated", cell.version } end
+  local drift = check_drift and instances.drift(inst)
+  if drift and drift > 0 then return "utility/status_not_working", { "bpd.drifted", drift } end
+  return "utility/status_working", { "bpd.current" }
+end
+
+-- Where a copy is: the outer design and tier for a nested copy, else the surface's name.
+local function copy_place(inst)
+  local outer, tier = instances.parent(inst)
+  if outer then return { "bpd.design-tier", outer.name, tier } end
+  local surface = game.surfaces[inst.surface_index]
+  return surface and surface.name or "?"
+end
+
+-- Designs placed inside this tier (with versions, drift and update buttons), and the designs this one is
+-- placed inside.
+local function nested_section(parent, design, tier)
+  local children = instances.children(design.id, tier)
+  local uses = instances.used_in(design.id)
+  if #children == 0 and #uses == 0 then return end
+
+  if #children > 0 then
+    local outdated = 0
+    for _, inst in pairs(children) do
+      if instances.is_outdated(inst) then outdated = outdated + 1 end
+    end
+    local head = parent.add({ type = "flow", direction = "horizontal" })
+    head.style.vertical_align = "center"
+    head.add({ type = "label", caption = { "bpd.contains-heading" }, style = "caption_label", tooltip = { "bpd.contains-tooltip" } })
+    filler(head)
+    local all = head.add({ type = "button", caption = { "bpd.update-nested", outdated }, tooltip = { "bpd.update-nested-tooltip" },
+      tags = { bpd = "nested_update_all", design = design.id, tier = tier } })
+    all.enabled = outdated > 0
+
+    local scroll = parent.add({ type = "scroll-pane", style = "scroll_pane_in_shallow_frame", vertical_scroll_policy = "auto" })
+    scroll.style.maximal_height = 112
+    scroll.style.horizontally_stretchable = true
+    local tbl = scroll.add({ type = "table", column_count = 4 })
+    tbl.style.horizontal_spacing = 12
+    tbl.style.vertical_spacing = 2
+    tbl.style.column_alignments[4] = "right"
+    for _, inst in pairs(children) do
+      local inner = designs.get(inst.design)
+      local cell = inner and inner.tiers[inst.tier]
+      local outdated_one = instances.is_outdated(inst)
+      local name = tbl.add({ type = "label", caption = { "bpd.design-tier", inner and inner.name or "?", inst.tier },
+        style = "clickable_label", tooltip = { "bpd.nested-open-tooltip" }, tags = { bpd = "pick_design", design = inst.design } })
+      name.style.font = "default-bold"
+      tbl.add({ type = "label", caption = { "bpd.version", inst.version } })
+      local status = tbl.add({ type = "flow", direction = "horizontal" })
+      status.style.vertical_align = "center"
+      local sprite, caption = copy_status(inst, true)
+      status.add({ type = "sprite", style = "status_image", sprite = sprite })
+      status.add({ type = "label", caption = caption })
+      local acts = tbl.add({ type = "flow", direction = "horizontal" })
+      acts.style.horizontal_spacing = 4
+      action_button(acts, "utility/refresh",
+        outdated_one and { "bpd.update-tooltip", cell and cell.version or 0 } or { "bpd.update-current" },
+        { bpd = "nested_update", inst = inst.id }, outdated_one)
+      action_button(acts, "utility/check_mark", { "bpd.nested-force-tooltip" }, { bpd = "nested_force", inst = inst.id },
+        true, "tool_button_red")
+    end
+  end
+
+  if #uses > 0 then
+    local line = parent.add({ type = "flow", direction = "horizontal" })
+    line.style.horizontal_spacing = 6
+    line.add({ type = "label", caption = { "bpd.used-in-heading" }, style = "caption_label" })
+    for i, use in ipairs(uses) do
+      if i > 6 then
+        line.add({ type = "label", caption = { "bpd.used-in-more", #uses - 6 } })
+        break
+      end
+      line.add({ type = "label", caption = { "bpd.used-in-entry", use.design.name, use.tier, use.count },
+        style = "clickable_label", tooltip = { "bpd.nested-open-tooltip" }, tags = { bpd = "pick_design", design = use.design.id } })
+    end
+  end
+end
+
 local function design_details(parent, player, design, u)
   local max = designs.max_tier(design)
   if not (u.tier and design.tiers[u.tier]) then u.tier = max end
@@ -351,6 +441,8 @@ local function design_details(parent, player, design, u)
   stat(stats, { "bpd.stat-on-tier" }, tostring(instances.count_on_tier(design.id, tier)))
   stat(stats, { "bpd.stat-placed" }, tostring(total))
   stat(stats, { "bpd.stat-outdated" }, outdated > 0 and { "", "[img=utility/status_yellow] ", tostring(outdated) } or "0")
+
+  nested_section(body, design, tier)
 
   local spacer = pane.add({ type = "empty-widget" })
   spacer.style.vertically_stretchable = true
@@ -554,12 +646,6 @@ local function tier_moves(design, per_tier)
   return moves
 end
 
-local function action_button(parent, sprite, tooltip, tags, enabled, style)
-  local b = parent.add({ type = "sprite-button", style = style or "tool_button", sprite = sprite, tooltip = tooltip, tags = tags })
-  b.enabled = enabled
-  return b
-end
-
 local function copy_row(tbl, player, design, inst, c)
   local id = inst.id
   local outdated = instances.is_outdated(inst)
@@ -581,14 +667,15 @@ local function copy_row(tbl, player, design, inst, c)
 
   local loc = tbl.add({ type = "flow", direction = "vertical" })
   loc.style.vertical_spacing = 0
-  loc.add({ type = "label", caption = surface and surface.name or "?", style = "bold_label" })
+  loc.add({ type = "label", caption = copy_place(inst), style = "bold_label" })
   loc.add({ type = "label", caption = { "bpd.position", math.floor(inst.position.x), math.floor(inst.position.y) } })
 
   local status = tbl.add({ type = "flow", direction = "horizontal" })
   status.style.vertical_align = "center"
   local cell = design.tiers[inst.tier]
-  status.add({ type = "sprite", style = "status_image", sprite = outdated and "utility/status_yellow" or "utility/status_working" })
-  status.add({ type = "label", caption = outdated and { "bpd.outdated", cell.version } or { "bpd.current" } })
+  local sprite, caption = copy_status(inst, inst.nested)
+  status.add({ type = "sprite", style = "status_image", sprite = sprite })
+  status.add({ type = "label", caption = caption })
 
   local acts = tbl.add({ type = "flow", direction = "horizontal" })
   acts.style.horizontal_spacing = 4
@@ -629,7 +716,7 @@ function M.open_copies(player, design_id)
     if s and not seen[s.index] then
       seen[s.index] = true
       surfaces[#surfaces + 1] = s.index
-      surface_items[#surface_items + 1] = s.name
+      surface_items[#surface_items + 1] = surf.is_designer(s) and copy_place(inst) or s.name   -- nested: the outer design
     end
   end
   if c.surface > #surfaces then c.surface = 1 end
@@ -1165,7 +1252,13 @@ function M.on_click(event)
     end
   elseif action == "show" and inst then
     local surface = game.surfaces[inst.surface_index]
-    if surface and not editor.is_editing(player) then
+    local outer, outer_tier = instances.parent(inst)
+    if outer and not editor.is_editing(player) then
+      M.close_window(player)
+      if editor.enter(player, outer, outer_tier) then
+        player.set_controller({ type = defines.controllers.remote, surface = surface, position = inst.position })
+      end
+    elseif surface and not editor.is_editing(player) then
       M.close_window(player)
       player.set_controller({ type = defines.controllers.remote, surface = surface, position = inst.position })
     end
@@ -1181,6 +1274,17 @@ function M.on_click(event)
   elseif action == "force" and inst then
     report(player, instances.update(inst, player, "exact"))
     M.open_copies(player, inst.design)
+  elseif action == "nested_update" and inst then
+    report(player, instances.update(inst, player, "safe"))
+    M.open_window(player)
+  elseif action == "nested_force" and inst then
+    report(player, instances.update(inst, player, "exact"))
+    M.open_window(player)
+  elseif action == "nested_update_all" then
+    run_all(player, instances.children(tags.design, tags.tier), function(i)
+      if instances.is_outdated(i) then return instances.update(i, player, "safe") end
+    end)
+    M.open_window(player)
   elseif action == "update_all" then
     run_all(player, instances.for_design(tags.design), function(i)
       if instances.is_outdated(i) then return instances.update(i, player, "safe") end

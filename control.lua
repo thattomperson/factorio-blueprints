@@ -105,6 +105,7 @@ end
 script.on_event(defines.events.on_built_entity, on_built)
 script.on_event(defines.events.script_raised_built, on_built)
 script.on_event(defines.events.on_pre_build, instances.on_pre_build)
+script.on_event(defines.events.on_entity_cloned, instances.on_entity_cloned)   -- nested copies in a new tier
 script.on_event(defines.events.on_object_destroyed, instances.on_object_destroyed)
 script.on_event(defines.events.on_player_setup_blueprint, instances.on_player_setup_blueprint)
 script.on_event(defines.events.on_marked_for_deconstruction, editor.on_marked_for_deconstruction)
@@ -130,6 +131,7 @@ script.on_event({ defines.events.on_player_display_resolution_changed, defines.e
 script.on_event(defines.events.on_surface_deleted, function(event)
   surf.on_surface_deleted(event)
   rates.on_surface_deleted(event)
+  instances.forget_surface(event.surface_index)
 end)
 script.on_event(defines.events.on_tick, function(event)
   rates.on_tick(event)

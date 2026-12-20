@@ -81,6 +81,21 @@ Copy or symlink this folder into your Factorio `mods` directory as `blueprint-de
   * **Force match**: make the copy exactly match the master, removing anything extra in its footprint.
   * Footer: **Update all outdated**, and a drop-down of **Upgrade all Tn -> Tn+1** / **Downgrade all Tn -> Tn-1**.
 
+## Designs inside designs
+
+* Paste one design's blueprint onto another design's designer surface (say Green circuits inside Red circuits)
+  and it becomes a **nested copy**: tracked like a placed copy, with its tier, version and rotation. Red's own
+  blueprint stays one flat blueprint, so placing Red in the world tracks only Red.
+* Red's Designs page lists what it **Contains**, each with its version and status: up to date, outdated
+  (Green has a newer version), or edited (the green part was hand-edited inside Red; counts missing, turned or
+  re-recipe'd buildings). Green's page shows where it is **Used in**. Saving Green tells you which designs use it.
+* **Update** (or **Update all outdated**) rebuilds the nested copy on Red's designer at once and saves Red as a
+  new version, so Red's placed copies show as outdated in turn: changes flow up one level at a time
+  (Green -> Red -> Science block). **Force match** puts a hand-edited nested copy back to its master.
+* A design can't contain itself, directly or through other designs. Pasting a design onto its own tier only
+  copies its contents. New tiers keep their nested copies, and importing an outer blueprint as a new design
+  restores them.
+
 ## Contributing and releases
 
 See [CONTRIBUTING.md](CONTRIBUTING.md): Conventional Commits, squash merges, and `npm run release` + tag push

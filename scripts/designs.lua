@@ -138,7 +138,7 @@ local function refresh_export(design, cell)
   local stack = M.scratch_blueprint()
   if stack.import_stack(cell.export) ~= 0 or not stack.is_blueprint_setup() then return end
   for i, e in pairs(stack.get_blueprint_entities() or {}) do
-    if e.name == M.MARKER then
+    if e.name == M.MARKER and not (e.tags and e.tags.bpd_nested) then
       local ph = e.tags and e.tags.bpd_ph
       stack.set_blueprint_entity_tags(i, M.marker_tags(design, cell.tier, cell.version, M.tag_origin(e.tags), ph))
       break
@@ -203,7 +203,7 @@ end
 function M.identify(blueprint)
   local entities = blueprint.get_blueprint_entities() or {}
   for _, e in pairs(entities) do
-    if e.name == M.MARKER and e.tags and e.tags.bpd_design then
+    if e.name == M.MARKER and e.tags and e.tags.bpd_design and not e.tags.bpd_nested then
       local id, tier = e.tags.bpd_design, e.tags.bpd_tier or 1
       local design = M.get(id)
       if design then tier = M.resolve_tier(design, tier, e.tags.bpd_rev) end
@@ -243,11 +243,18 @@ function M.settle(design, tier)
   testing.sweep(surface)   -- every test loader has its chest, and no chest outlives its loader
 end
 
+-- Set by instances.lua: a design marker was pasted onto a designer cell (`tags` = its blueprint tags, or nil
+-- to read them from the ghost). It may become a nested copy there; otherwise the ghost is destroyed.
+-- `import` is true while a blueprint is being imported as a new design (see build_into).
+function M.on_marker(ghost, tags, player_index, import) end
+
 -- Turn a ghost on the designer surface into a real (inert) entity, filling module requests.
-function M.instant_revive(ghost)
+-- `tags` and `player_index` come from the build event, when there is one.
+function M.instant_revive(ghost, tags, player_index)
   if ghost.type == "entity-ghost" and ghost.ghost_name == M.MARKER then
-    -- Only the mod places markers on the designer surface.
-    ghost.destroy()
+    -- The cell's own marker is placed by the mod; a pasted one is another design placed inside this one.
+    M.on_marker(ghost, tags, player_index, false)
+    if ghost.valid then ghost.destroy() end
     return nil
   end
   local running = testing.is_running(ghost.surface)
@@ -287,12 +294,21 @@ local function build_into(player, design, tier, blueprint)
     build_mode = defines.build_mode.forced,
     raise_built = false,
   })
+  -- The blueprint's own marker (from another save, or a copy of another design) is dropped; markers of
+  -- designs nested in it become nested copies in the new design.
+  for _, ghost in pairs(ghosts) do
+    if ghost.valid and ghost.type == "entity-ghost" and ghost.ghost_name == M.MARKER then
+      local tags = ghost.tags or {}
+      if tags.bpd_nested then M.on_marker(ghost, tags, nil, true) end
+      if ghost.valid then ghost.destroy() end
+    end
+  end
   revive_all(ghosts)
   M.settle(design, tier)   -- tile ghosts are not always among the returned ghosts
 
-  -- An imported blueprint may carry a marker from another save/design; keep only ours.
+  -- Keep only our own marker and those of nested copies.
   for _, m in pairs(surface.find_entities_filtered({ name = M.MARKER })) do
-    if m ~= cell.marker then m.destroy() end
+    if m ~= cell.marker and not storage.instances[m.unit_number] then m.destroy() end
   end
 
   local bp_entities = blueprint.get_blueprint_entities() or {}
@@ -350,12 +366,13 @@ function M.import_tier(player, design, blueprint)
   return tier
 end
 
--- Strip volatile fields so two captures of the same layout compare equal.
+-- Strip volatile fields so two captures of the same layout compare equal. Markers are left out: the cell's
+-- own is the origin, and nested copies' markers are kept apart from the contents (see tag_markers).
 local function normalise(entities, marker_index)
   local list = {}
   local origin = entities[marker_index] and entities[marker_index].position or { x = 0, y = 0 }
-  for i, e in pairs(entities) do
-    if i ~= marker_index then
+  for _, e in pairs(entities) do
+    if e.name ~= M.MARKER then
       local copy = deepcopy(e)
       copy.entity_number = nil
       copy.wires = nil   -- wire references use entity numbers, which shift between captures
@@ -401,8 +418,8 @@ local function contain_marker(stack, entities, marker_index)
     if x < x1 then x1 = x elseif x > x2 then x2 = x end
     if y < y1 then y1 = y elseif y > y2 then y2 = y end
   end
-  for i, e in pairs(entities) do
-    if i ~= marker_index then grow(e.position.x, e.position.y) end
+  for _, e in pairs(entities) do
+    if e.name ~= M.MARKER then grow(e.position.x, e.position.y) end
   end
   for _, t in pairs(stack.get_blueprint_tiles() or {}) do grow(t.position.x + 0.5, t.position.y + 0.5) end
   local p = marker.position
@@ -418,6 +435,50 @@ local function contain_marker(stack, entities, marker_index)
 end
 M.contain_marker = contain_marker
 
+-- Tags for the marker of a copy of another design nested in a design (see instances.lua), in a blueprint of
+-- the outer design. Placing that blueprint ignores them (the nested design is part of the outer one);
+-- importing it as a new design restores the nested copy. `nested = false` gives the tags of a plain copy.
+function M.copy_tags(inst, nested)
+  local design = M.get(inst.design)
+  if not design then return {} end
+  local tags = M.marker_tags(design, inst.tier, inst.version, inst.origin)
+  tags.bpd_k, tags.bpd_f = inst.t.k, inst.t.f
+  if nested ~= false then tags.bpd_nested = true end
+  return tags
+end
+
+-- Tag the markers in a blueprint captured from a designer cell, using the capture's index -> entity mapping:
+-- nested copies' markers get copy_tags, the cell's own marker gets { bpd_own = true } for the caller to
+-- replace, and stray markers get no tags (placing them does nothing). Without a mapping, the first marker
+-- is taken as the cell's own. Tags survive testing.strip_blueprint's renumbering, so the caller finds the
+-- markers again by their tags. Returns whether the cell's own marker is in the blueprint.
+function M.tag_markers(stack, mapping, cell, nested)
+  local own = false
+  for i, e in pairs(stack.get_blueprint_entities() or {}) do
+    if e.name == M.MARKER then
+      local real = mapping and mapping[i]
+      local inst = real and real.valid and storage.instances[real.unit_number]
+      if inst then
+        stack.set_blueprint_entity_tags(i, M.copy_tags(inst, nested))
+      elseif not own and (real == nil or real == cell.marker) then
+        own = true
+        stack.set_blueprint_entity_tags(i, { bpd_own = true })
+      else
+        stack.set_blueprint_entity_tags(i, {})
+      end
+    end
+  end
+  return own
+end
+
+local function own_marker_index(entities)
+  for i, e in pairs(entities) do
+    if e.name == M.MARKER and e.tags and e.tags.bpd_own then return i end
+  end
+  return nil
+end
+M.own_marker_index = own_marker_index
+
 -- Capture a design cell into a blueprint. Returns the scratch stack holding it (valid until next call).
 function M.save(design, tier, force)
   force = forces.designer(force)   -- everything on the designer belongs to the team's designer force
@@ -426,7 +487,7 @@ function M.save(design, tier, force)
   M.settle(design, tier)
   testing.release_pipes(surface)   -- a running test holds the test pipes' filters; blueprints need them
   local stack = M.scratch_blueprint()
-  stack.create_blueprint({
+  local mapping = stack.create_blueprint({
     surface = surface,
     force = force,
     area = surf.bounds(surface),
@@ -441,13 +502,11 @@ function M.save(design, tier, force)
   if not stack.is_blueprint_setup() then
     return nil
   end
+  M.tag_markers(stack, mapping, cell)
   testing.strip_blueprint(stack)   -- test loaders/chests/pipes become display panels, test power is dropped
 
   local entities = stack.get_blueprint_entities() or {}
-  local marker_index
-  for i, e in pairs(entities) do
-    if e.name == M.MARKER then marker_index = i break end
-  end
+  local marker_index = own_marker_index(entities)
 
   local snapshot = normalise(entities, marker_index)
   local origin = marker_index and entities[marker_index].position or { x = 0.5, y = 0.5 }
