@@ -197,3 +197,28 @@ world gives ghosts that robots build once the team has the research.
 * Moving uses a drop-down of folder paths; a folder can't go inside itself (its subtree is left out of its
   drop-down and folders.move refuses it). Deleting a folder moves its folders and designs up to its parent.
 * Code: scripts/books.lua (designs.import_tier builds a blueprint into a new tier cell).
+
+## Parametrised blueprints
+
+Factorio keeps a blueprint's parametrisation (the list behind the "Blueprint parametrisation" window) only in
+the blueprint string; the runtime API can't read or write it. scripts/params.lua decodes export strings
+(`helpers.decode_string` + `json_to_table`) to read it, and splices the list back into the JSON to write it.
+
+* The designer holds the entities as the blueprint does: with their placeholders (`parameter-<n>` items,
+  recipes, fluids, signals). The list is kept per cell (`cell.parameters`, plus `cell.parameter_sets[version]`).
+* Every save writes the list into the blueprint, after dropping entries for placeholders nothing uses any more
+  and adding a plain entry for placeholders picked straight on the designer. The marker is tagged `bpd_ph`, a
+  digest of the list as saved.
+* Editing: the parametrise button on the editing bar saves the tier and opens its blueprint (in a script
+  inventory) in the game's own blueprint window. When it closes, if the list's digest differs from `bpd_ph`,
+  the blueprint is taken as the tier's new content (`designs.adopt_parameters`: the cell's entities are cleared
+  and the blueprint is built back in, because ticking "Parameter" swaps things for placeholders in the entities).
+  Holding such an edited blueprint and pressing the hotkey, or importing it, does the same, but only if it is
+  of the tier's current version.
+* Importing a parametrised blueprint keeps its list.
+* Placed copies: one tick after a copy is placed, its area is captured and compared with the snapshot to learn
+  the values picked for each placeholder and parametrised number (`inst.params`). Updates put those values back
+  into everything they build (`ctx.resolve` in diff.lua). A building that uses a placeholder the copy has no
+  value for (a parameter added after the copy was placed) is left alone and reported.
+* Unverified in-game: that `player.opened` on a script-inventory blueprint shows the parametrise button, and
+  that script `build_blueprint` keeps placeholders on the designer.

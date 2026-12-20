@@ -767,6 +767,10 @@ function M.refresh_bar(player)
       tooltip = { "bpd.tool-tooltip-" .. name }, tags = { bpd = "test_tool", tool = name } })
   end
   row.add({ type = "line", direction = "vertical" })
+  local n = cell and cell.parameters and #cell.parameters or 0
+  row.add({ type = "sprite-button", style = "tool_button", sprite = "utility/parametrise",
+    number = n > 0 and n or nil, tooltip = { "bpd.parameters-tooltip" }, tags = { bpd = "parameters" } })
+  row.add({ type = "line", direction = "vertical" })
   if forces.allowed() and forces.is_designer(player.force) then
     local on = forces.unlocked(player.force)
     row.add({ type = "button", caption = { on and "bpd.research-on" or "bpd.research-off" }, toggled = on,
@@ -928,6 +932,7 @@ local function report(player, counts, err)
     player.print({ err })
   elseif counts then
     player.print({ "bpd.applied", counts.add, counts.remove, counts.upgrade, counts.paste, counts.cancelled or 0 })
+    if (counts.unresolved or 0) > 0 then player.print({ "bpd.applied-unresolved", counts.unresolved }) end
   end
 end
 
@@ -942,6 +947,7 @@ local function run_all(player, list, fn)
     end
   end
   player.print({ "bpd.applied-many", n, total.add, total.remove, total.upgrade, total.paste, total.cancelled })
+  if (total.unresolved or 0) > 0 then player.print({ "bpd.applied-unresolved", total.unresolved }) end
 end
 
 local function selected_copies(player)
@@ -1013,11 +1019,16 @@ local function import_held(player)
     player.print({ "bpd.import-hold" })
     return
   end
-  local id, tier = designs.identify(blueprint)
+  local id, tier, _, tags = designs.identify(blueprint)
   if id and designs.get(id) then
     u.selected, u.folder, u.tier = id, nil, tier
     reveal(u, folders.of_design(designs.get(id)))
-    player.print({ "bpd.import-known", designs.get(id).name })
+    local adopted = tier and designs.adopt_parameters(player, designs.get(id), tier, blueprint, tags)
+    if adopted then
+      player.print({ "bpd.params-" .. adopted, designs.get(id).name, tier })
+    else
+      player.print({ "bpd.import-known", designs.get(id).name })
+    end
   else
     local design = designs.import(player, blueprint)
     designs.save(design, 1, player.force)
@@ -1122,6 +1133,8 @@ function M.on_click(event)
     M.refresh_bar(player)
   elseif action == "save_return" then
     editor.leave(player, { save = true })
+  elseif action == "parameters" then
+    editor.open_parameters(player)
   elseif action == "toggle_research" then
     editor.toggle_research(player)
   elseif action == "new_tier" then

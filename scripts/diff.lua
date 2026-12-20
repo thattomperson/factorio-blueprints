@@ -91,7 +91,9 @@ function M.is_empty(plan)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Applying at a placed copy. `ctx` = { surface, force, origin, t, player?, scratch = LuaItemStack }
+-- Applying at a placed copy. `ctx` = { surface, force, origin, t, player?, scratch = LuaItemStack, resolve? }
+-- ctx.resolve(e) puts a copy's own values into a snapshot entity that uses blueprint parameters: it returns
+-- the entity to build, or nil if the copy has no value for one of them (then nothing is built there).
 
 local function find_at(ctx, name, world)
   local area = { { world.x - 0.1, world.y - 0.1 }, { world.x + 0.1, world.y + 0.1 } }
@@ -113,8 +115,18 @@ local function remove_entity(ctx, e)
 end
 
 -- Place one snapshot entity as a ghost (or paste its settings onto a matching entity already there).
+-- Returns false if it was skipped for an unknown parameter value (counted in ctx.unresolved).
 local function build_one(ctx, snap, mode)
-  local e = deepcopy(snap)
+  local e
+  if ctx.resolve then
+    e = ctx.resolve(snap)
+    if not e then
+      ctx.unresolved = (ctx.unresolved or 0) + 1
+      return false
+    end
+  else
+    e = deepcopy(snap)
+  end
   e.entity_number = 1
   e.position = { x = 0, y = 0 }
   e.wires = nil
@@ -132,6 +144,7 @@ local function build_one(ctx, snap, mode)
     by_player = ctx.player,
     raise_built = ctx.player == nil,
   })
+  return true
 end
 
 local function can_fast_replace(from_name, to_name)

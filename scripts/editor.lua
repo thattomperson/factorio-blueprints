@@ -17,6 +17,7 @@ local M = {}
 function M.init()
   storage.editing = storage.editing or {}
   storage.transitioning = storage.transitioning or {}
+  storage.param_edits = storage.param_edits or {}   -- [player_index] = { design_id, tier, inventory }
 end
 
 -- Set by the GUI module; called whenever a player enters or leaves the designer.
@@ -209,6 +210,55 @@ function M.save_in_place(player)
     player.print({ changed and "bpd.saved" or "bpd.saved-unchanged", design.name, ed.tier, design.tiers[ed.tier].version })
     sync(design.id)
   end
+end
+
+-- Blueprint parameters: save the tier and open its blueprint in the game's own blueprint window, where the
+-- player sets up the parametrisation (names, which things and numbers are parameters, ingredient-of,
+-- formulas). When that window closes, the edited blueprint becomes the tier (designs.adopt_parameters).
+function M.open_parameters(player)
+  local ed = storage.editing[player.index]
+  local design = ed and designs.get(ed.design_id)
+  if not design then return end
+  local saved = designs.save(design, ed.tier, player.force)
+  local cell = design.tiers[ed.tier]
+  if not (saved and cell.export) then
+    player.print({ "bpd.saved-empty", design.name })
+    return
+  end
+  sync(design.id)
+  local edit = storage.param_edits[player.index]
+  if not (edit and edit.inventory and edit.inventory.valid) then
+    edit = { inventory = game.create_inventory(1) }
+  end
+  edit.design_id, edit.tier = design.id, ed.tier
+  storage.param_edits[player.index] = edit
+  local stack = edit.inventory[1]
+  stack.clear()
+  if stack.import_stack(cell.export) ~= 0 then
+    stack.clear()
+    return
+  end
+  player.opened = stack
+end
+
+function M.on_parameters_closed(event)
+  if event.gui_type ~= defines.gui_type.item then return end
+  local edit = storage.param_edits[event.player_index]
+  if not (edit and edit.design_id and edit.inventory and edit.inventory.valid) then return end
+  local stack = edit.inventory[1]
+  local design_id, tier = edit.design_id, edit.tier
+  edit.design_id, edit.tier = nil, nil
+  local player = game.get_player(event.player_index)
+  local design = designs.get(design_id)
+  if player and design and design.tiers[tier] and stack.valid_for_read and stack.is_blueprint_setup() then
+    local _, _, _, tags = designs.identify(stack)
+    local adopted = designs.adopt_parameters(player, design, tier, stack, tags)
+    if adopted then
+      player.print({ "bpd.params-" .. adopted, design.name, tier })
+      sync(design.id)
+    end
+  end
+  stack.clear()
 end
 
 -- The player left the designer by themselves (Escape, switched surface, map view...): auto-save.
