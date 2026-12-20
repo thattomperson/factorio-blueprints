@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Entries are generated f
 [Conventional Commits](https://www.conventionalcommits.org/) by `npm run release`; the in-game
 `changelog.txt` is generated from the same commits.
 
+## [0.2.12](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.11...v0.2.12) (2026-12-20)
+
+### Features
+
+* organise designs into nested folders ([86772fb](https://github.com/thattomperson/factorio-blueprints/commit/86772fb7770cb0886a29e23c03b4d16290b1e36a))
+* show measured test rates for loaders, pipes and machines ([c6dd5d0](https://github.com/thattomperson/factorio-blueprints/commit/c6dd5d0f53025897f97ca06a3950e42125c6e99e))
+
+### Bug Fixes
+
+* keep every editor's bar in sync when another player changes the design ([741b122](https://github.com/thattomperson/factorio-blueprints/commit/741b1223368b6f3de8910d889b4d5639491de1ec))
+
 ## [0.2.11](https://github.com/thattomperson/factorio-blueprints/compare/v0.2.10...v0.2.11) (2026-12-12)
 
 ### Bug Fixes

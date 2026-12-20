@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.12
+Date: 2026-12-20
+  Features:
+    - Organise designs into nested folders.
+    - Show measured test rates for loaders, pipes and machines.
+  Bugfixes:
+    - Keep every editor's bar in sync when another player changes the design.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.11
 Date: 2026-12-12
   Bugfixes:
