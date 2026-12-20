@@ -190,7 +190,13 @@ function M.prepare_cell(cell, design, force)
   if not (cell.marker and cell.marker.valid) then
     -- 1x1 entities sit on tile centres, so the marker lives at origin + 0.5.
     local marker_pos = { x = M.ORIGIN.x + 0.5, y = M.ORIGIN.y + 0.5 }
-    cell.marker = surface.find_entity("bpd-marker", marker_pos)
+    -- (A nested copy's marker could share the spot: skip tracked ones.)
+    cell.marker = nil
+    for _, m in pairs(surface.find_entities_filtered({ name = "bpd-marker", area = {
+      { marker_pos.x - 0.1, marker_pos.y - 0.1 }, { marker_pos.x + 0.1, marker_pos.y + 0.1 } } })) do
+      if not (storage.instances and storage.instances[m.unit_number]) then cell.marker = m break end
+    end
+    cell.marker = cell.marker
       or surface.create_entity({ name = "bpd-marker", position = marker_pos, force = force })
   end
   cell.marker.destructible = false

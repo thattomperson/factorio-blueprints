@@ -78,7 +78,7 @@ local function new_surface(name) local s = {name=name, valid=true, chunks={}}
     s.clones=(s.clones or 0)+1
     for _,e in ipairs(entities) do if e.valid and e.surface==d and e.position.x>=p.destination_area.left_top.x and e.position.x<=p.destination_area.right_bottom.x and e.position.y>=p.destination_area.left_top.y and e.position.y<=p.destination_area.right_bottom.y then e.valid=false end end
     local snap={} for _,e in ipairs(entities) do snap[#snap+1]=e end
-    for _,e in ipairs(snap) do if e.valid and e.surface==s and e.position.x>=p.source_area.left_top.x and e.position.x<=p.source_area.right_bottom.x and e.position.y>=p.source_area.left_top.y and e.position.y<=p.source_area.right_bottom.y then d.create_entity{name=e.name,type=e.type,position={x=e.position.x+dx,y=e.position.y+dy}} end end
+    for _,e in ipairs(snap) do if e.valid and e.surface==s and e.position.x>=p.source_area.left_top.x and e.position.x<=p.source_area.right_bottom.x and e.position.y>=p.source_area.left_top.y and e.position.y<=p.source_area.right_bottom.y then local n=d.create_entity{name=e.name,type=e.type,position={x=e.position.x+dx,y=e.position.y+dy}} if handlers.on_entity_cloned then handlers.on_entity_cloned({source=e, destination=n}) end end end
     local a=p.source_area for k,n in pairs(s.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
       if x>=a.left_top.x and x<a.right_bottom.x and y>=a.left_top.y and y<a.right_bottom.y then d.tiles[(x+dx)..","..(y+dy)]=n end end end
   s.tiles, s.hidden, s.decon = {}, {}, {}
@@ -102,7 +102,7 @@ local function new_surface(name) local s = {name=name, valid=true, chunks={}}
     for k,n in pairs(s.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
       if x+0.5>=lt.x and x+0.5<=rb.x and y+0.5>=lt.y and y+0.5<=rb.y and (not f.name or names[n]) then r[#r+1]=s.get_tile(x,y) end end return r end
   local function type_ok(f,e) if not f.type then return true end if type(f.type)=="string" then return e.type==f.type end for _,t in ipairs(f.type) do if e.type==t then return true end end return false end
-  s.find_entities_filtered=function(f) local r={} for _,e in ipairs(entities) do if e.valid and e.surface==s and (not f.name or e.name==f.name) and type_ok(f,e) and in_area(e.position, f.area) then r[#r+1]=e end end return r end
+  s.find_entities_filtered=function(f) local r={} for _,e in ipairs(entities) do if e.valid and e.surface==s and (not f.name or e.name==f.name) and type_ok(f,e) and in_area(e.position, f.area) and (f.to_be_deconstructed==nil or (rawget(e,'decon')==true)==f.to_be_deconstructed) then r[#r+1]=e end end return r end
   return s end
 local nauvis = new_surface("nauvis"); nauvis.index=1; surfaces[1]=nauvis
 local blueprint_stack
@@ -125,14 +125,14 @@ function blueprint_stack()
   st.get_blueprint_tiles=function() return st.tiles end
   st.set_blueprint_tiles=function(t) st.tiles=t end
   st.is_blueprint_setup=function() return st.ents ~= nil end
-  st.create_blueprint=function(p) local r={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and (p.force==nil or e.force==nil or e.force==p.force or e.force.name==p.force) and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
+  st.create_blueprint=function(p) local r={} local map={} local a=p.area for _,e in ipairs(entities) do if e.valid and e.surface.name==p.surface.name and (p.force==nil or e.force==nil or e.force==p.force or e.force.name==p.force) and e.name~="bpd-editor-radar" and e.name~="bpd-test-loader-chest" and e.type~="entity-ghost" and e.position.x>=a.left_top.x and e.position.x<=a.right_bottom.x and e.position.y>=a.left_top.y and e.position.y<=a.right_bottom.y then
       local b={entity_number=#r+1,name=e.name,position=e.position, wires=e.bp_wires}
       if e.type=="loader-1x1" or e.name=="loader" then b.type=e.loader_type b.direction=(e.direction~=0) and e.direction or nil b.filters={} for i,f in pairs(e.filters or {}) do b.filters[#b.filters+1]={index=i,name=f.name,quality=f.quality} end end
       if e.name=="bpd-test-pipe" then b.infinity_settings=e.pipe_filter end
       if e.name=="bpd-test-chest" then b.infinity_settings={filters=e.infinity_container_filters, remove_unfiltered_items=e.remove_unfiltered_items} end
-      r[#r+1]=b end end local tl={} for k,n in pairs(p.surface.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
+      r[#r+1]=b map[#r]=e end end local tl={} for k,n in pairs(p.surface.tiles) do local x,y=k:match("(-?%d+),(-?%d+)") x,y=tonumber(x),tonumber(y)
     if #(prototypes.tile[n].items_to_place_this or {})>0 and x>=a.left_top.x and x<a.right_bottom.x and y>=a.left_top.y and y<a.right_bottom.y then tl[#tl+1]={name=n, position={x=x,y=y}} end end
-    if #tl>0 then st.tiles=tl end if #r>0 then st.ents=r end end
+    if #tl>0 then st.tiles=tl end if #r>0 then st.ents=r end return map end
   st.get_blueprint_entities=function() return st.ents end
   st.set_blueprint_entities=function(t) st.ents=t end
   st.set_blueprint_entity_tags=function(i,t) st.ents[i].tags=t end
@@ -1228,5 +1228,121 @@ do
   handlers.on_gui_click({player_index=1, element={tags={bpd="save_return"}}})
   check(steam.pipe_filter and steam.pipe_filter.name=="steam" and water.pipe_filter.name=="water", "leaving gives every pipe its settings back")
   check(player.gui.left.bpd_rates==nil, "the rates panel closes when you leave the designer")
+end
+-- ===== nested designs (composition) =====
+do
+  local I = require("scripts.instances")
+  local ED = require("scripts.editor")
+  local function click(t) handlers.on_gui_click({player_index=1, element={tags=t}}) end
+  local function copy(t) if type(t)~="table" then return t end local r={} for k,v in pairs(t) do r[k]=copy(v) end return r end
+  local function export_of() return copy(storage.scratch[1].ents) end
+  -- paste a blueprint's entities onto a surface the way a player does (pre-build, then each ghost is built)
+  local function paste(ents, surface, pos, dir)
+    local bp = blueprint_stack() bp.set_stack("blueprint") bp.ents = copy(ents)
+    game.tick = game.tick + 1
+    handlers.on_pre_build({player_index=1, tick=game.tick, direction=dir or 0, position=pos})
+    local ghosts = bp.build_blueprint({surface=surface, force=game.forces["bpd-designer-player"], position=pos})
+    for _, g in ipairs(ghosts) do if g.valid then handlers.on_built_entity({entity=g, player_index=1, tags=g.tags}) end end
+  end
+  local function count(surface, name) local n=0 for _,e in ipairs(entities) do if e.valid and e.surface==surface and e.name==name then n=n+1 end end return n end
+  if storage.editing[1] then click({bpd="save_return"}) end
+  player.cursor_stack.clear()
+
+  -- Green circuits: a furnace and an inserter
+  click({bpd="new"})
+  local green = DS.get(storage.editing[1].design_id)
+  green.name = "Green circuits"
+  cs(green.id,1).create_entity{name="stone-furnace", position={x=2,y=2}}
+  cs(green.id,1).create_entity{name="inserter", position={x=3.5,y=0.5}}
+  click({bpd="save_return"})
+  local green_bp = export_of()
+
+  -- Red circuits: a belt, with Green circuits pasted in
+  click({bpd="new"})
+  local red = DS.get(storage.editing[1].design_id)
+  red.name = "Red circuits"
+  local rs = cs(red.id,1)
+  rs.create_entity{name="transport-belt", position={x=-3.5,y=0.5}}
+  paste(green_bp, rs, {x=10,y=0})
+  local kids = I.children(red.id, 1)
+  check(#kids==1 and kids[1].nested and kids[1].design==green.id and kids[1].version==1, "a design pasted onto another becomes a nested copy")
+  local nested = kids[1]
+  check(count(rs, "stone-furnace")==1 and count(rs, "inserter")==1, "the nested design's buildings are built on the outer design")
+  check(I.drift(nested)==0, "a fresh nested copy matches its design")
+  local uses = I.used_in(green.id)
+  check(#uses==1 and uses[1].design==red and uses[1].tier==1 and uses[1].count==1, "the inner design knows where it is used")
+  check(I.contains(red.id, green.id) and not I.contains(green.id, red.id), "containment is one way")
+  click({bpd="save_return"})
+  check(red.tiers[1].version==1, "outer design saved")
+  local names = {} for _,e in ipairs(red.tiers[1].snapshot) do names[#names+1]=e.name end
+  check(#red.tiers[1].snapshot==3 and not table.concat(names," "):find("bpd%-marker"), "the outer snapshot holds the flattened contents and no markers")
+  local red_bp = export_of()
+  local own, inner = 0, 0
+  for _,e in ipairs(red_bp) do if e.name=="bpd-marker" then
+    if e.tags.bpd_nested then inner=inner+1 check(e.tags.bpd_design==green.id, "nested marker names the inner design")
+    elseif e.tags.bpd_design==red.id then own=own+1 end end end
+  check(own==1 and inner==1, "the outer blueprint has its own marker and a tagged nested marker")
+  local bpstack = blueprint_stack() bpstack.set_stack("blueprint") bpstack.ents = copy(red_bp)
+  check(DS.identify(bpstack)==red.id, "the outer blueprint identifies as the outer design")
+
+  -- placing Red in the world tracks only Red
+  local before = 0 for _ in pairs(storage.instances) do before = before + 1 end
+  game.tick = game.tick + 1
+  handlers.on_pre_build({player_index=1, tick=game.tick, direction=0, position={x=500,y=500}})
+  for _,e in ipairs(red_bp) do if e.name=="bpd-marker" then
+    local g = nauvis.create_entity{name="entity-ghost", type="entity-ghost", inner_name="bpd-marker", position={x=500+e.position.x, y=500+e.position.y}}
+    handlers.on_built_entity({entity=g, player_index=1, tags=e.tags}) end end
+  local after = 0 for _ in pairs(storage.instances) do after = after + 1 end
+  local world_red = I.for_design(red.id)
+  check(after==before+1 and #world_red==1 and not world_red[1].nested, "placing the outer design tracks one copy of it, not its nested design")
+
+  -- a new Green version shows up as outdated inside Red
+  click({bpd="edit", design=green.id})
+  cs(green.id,1).create_entity{name="lamp", position={x=5.5,y=0.5}}
+  player.printed = {}
+  click({bpd="save_return"})
+  check(green.tiers[1].version==2 and I.is_outdated(nested), "saving the inner design makes its nested copies outdated")
+  local told = false for _,m in ipairs(player.printed) do if type(m)=="table" and m[1]=="bpd.nested-outdated" then told=true end end
+  check(told, "the player is told which designs use it")
+
+  -- updating it rebuilds it on Red's designer and saves Red as a new version
+  click({bpd="nested_update", inst=nested.id})
+  check(nested.version==2 and not I.is_outdated(nested), "the nested copy is updated")
+  check(rs.find_entity("lamp", {x=15.5, y=0.5}) ~= nil, "the new lamp is built on the outer design at once")
+  check(red.tiers[1].version==2, "the outer design is saved as a new version")
+  check(I.is_outdated(world_red[1]), "the outer design's copies in the world are now outdated")
+
+  -- drift: a hand edit inside the nested copy is detected, and Force match fixes it
+  rs.find_entity("stone-furnace", {x=12, y=2}).destroy()
+  check(I.drift(nested)==1, "removing part of a nested copy counts as drift")
+  click({bpd="nested_force", inst=nested.id})
+  check(I.drift(nested)==0 and rs.find_entity("stone-furnace", {x=12, y=2}) ~= nil, "Force match rebuilds it")
+  check(count(rs, "transport-belt")==1, "Force match leaves the outer design's own buildings outside the nested copy alone")
+
+  -- a new tier of Red keeps its nested copy
+  click({bpd="edit", design=red.id})
+  click({bpd="new_tier"})
+  local k2 = I.children(red.id, 2)
+  check(#k2==1 and k2[1].design==green.id and k2[1].surface_index==cs(red.id,2).index and k2[1].version==nested.version, "a new tier carries its nested copies over")
+  check(red.tiers[2].marker and not storage.instances[red.tiers[2].marker.unit_number], "the new tier's own marker is not a nested copy")
+  ED.leave(player, {save=false})
+
+  -- a design can't contain itself, directly or through another
+  click({bpd="edit", design=green.id})
+  player.printed = {}
+  paste(red_bp, cs(green.id,1), {x=40,y=0})
+  check(#I.children(green.id, 1)==0, "pasting Red into Green is refused (Red already contains Green)")
+  local refused = false for _,m in ipairs(player.printed) do if type(m)=="table" and m[1]=="bpd.nest-cycle" then refused=true end end
+  check(refused, "and the player is told why")
+  ED.leave(player, {save=false})
+  click({bpd="edit", design=red.id, tier=1})
+  paste(red_bp, rs, {x=-40,y=0})
+  check(#I.children(red.id, 1)==1, "pasting a design onto itself copies its contents only")
+  ED.leave(player, {save=false})
+
+  -- importing the outer blueprint as a new design restores its nested copy
+  local imported = DS.import(player, bpstack, "Red copy")
+  local ik = I.children(imported.id, 1)
+  check(#ik==1 and ik[1].design==green.id and ik[1].version==1, "importing an outer blueprint keeps the nested copy")
 end
 print("all passed")
